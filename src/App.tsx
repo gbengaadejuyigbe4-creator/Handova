@@ -20,6 +20,7 @@ import RecordsPage from "./components/RecordsPage";
 import HomeScreen from "./components/HomeScreen";
 import AppNav from "./components/AppNav";
 import { useRoute } from "./hooks/useRoute";
+import AccountMenu from "./auth/AccountMenu";
 import { useShiftReport } from "./hooks/useShiftReport";
 import { saveDraft, loadDraft, clearDraft, hasDraft, saveToHistory } from "./utils/storage";
 import { buildFullReport } from "./utils/reportFormatter";
@@ -251,6 +252,7 @@ export default function App() {
 
           <AppNav current={appPage} onNavigate={navigate} placement="top" />
           <div className="flex items-center h-full">
+            <AccountMenu />
             <span className="hidden sm:block w-px h-6 bg-[var(--border-subtle)] mx-1" aria-hidden="true" />
             <button onClick={() => setShowAbout(true)} aria-label="About Handova" className="flex items-center justify-center w-10 h-10 rounded-md text-slate-600 hover:bg-[var(--surface-3)]">
               <Info size={18} />

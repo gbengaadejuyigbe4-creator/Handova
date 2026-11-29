@@ -4,6 +4,8 @@ import '@fontsource-variable/atkinson-hyperlegible-next'
 import './index.css'
 import App from './App'
 import ErrorBoundary from './components/ErrorBoundary'
+import { AuthProvider } from './auth/AuthContext'
+import AuthGate from './auth/AuthGate'
 
 // A clickable demo of the clinician dashboard on invented patients. Not linked from the app.
 const ClinicianDemo = lazy(() => import('./components/ClinicianDemo'))
@@ -24,7 +26,11 @@ createRoot(rootEl).render(
           <ClinicianDemo />
         </Suspense>
       ) : (
-        <App />
+        <AuthProvider>
+          <AuthGate>
+            <App />
+          </AuthGate>
+        </AuthProvider>
       )}
     </ErrorBoundary>
   </StrictMode>,

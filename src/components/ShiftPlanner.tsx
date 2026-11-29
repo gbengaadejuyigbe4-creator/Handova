@@ -26,6 +26,7 @@ import { useVoiceInput } from "../hooks/useVoiceInput";
 import { Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { savePlannerEntry, loadPlannerHistory } from "../utils/storage";
 import type { AppSettings } from "../utils/settings";
+import { apiFetch } from "../auth/apiFetch";
 
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
@@ -466,7 +467,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
   const generateFlags = useCallback(async (patientId: number, extracted: any) => {
     updatePatient(patientId, { isGeneratingFlags: true });
     try {
-      const response = await fetch("/api/predict-flags", {
+      const response = await apiFetch("/api/predict-flags", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -492,7 +493,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     updatePatient(patientId, { isGeneratingPlan: true, planError: "", plan: null, checkedItems: new Set() });
 
     try {
-      const response = await fetch("/api/plan-shift", {
+      const response = await apiFetch("/api/plan-shift", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -545,7 +546,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     updatePatient(patientId, { isUpdatingPlan: true, updateError: "" });
 
     try {
-      const response = await fetch("/api/shift-update", {
+      const response = await apiFetch("/api/shift-update", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -622,7 +623,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
         totalCount: p.plan?.plan?.length || 0,
       }));
 
-      const response = await fetch("/api/handover-brief", {
+      const response = await apiFetch("/api/handover-brief", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

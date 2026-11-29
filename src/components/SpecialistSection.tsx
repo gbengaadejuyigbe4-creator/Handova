@@ -13,6 +13,7 @@ import { useState } from "react";
 import { Loader2, Stethoscope } from "lucide-react";
 import { PerspectiveCard } from "./ClinicianDemo";
 import type { DemoPerspective, FactRef } from "../demo/clinicianDemoData";
+import { apiFetch } from "../auth/apiFetch";
 
 export interface SpecialistResponse {
   perspectives: DemoPerspective[];
@@ -33,7 +34,7 @@ export interface SpecialistRequest {
 
 /** Calls the server and turns every failure into a readable message. */
 export async function requestSpecialist(payload: SpecialistRequest): Promise<SpecialistResponse> {
-  const response = await fetch("/api/specialist", {
+  const response = await apiFetch("/api/specialist", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

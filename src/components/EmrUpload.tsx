@@ -21,6 +21,7 @@ import {
 import { extractFromEmrPdf, extractFromText, extractFromImages } from "../utils/emrExtract";
 import type { EmrExtractResult } from "../utils/emrExtract";
 import type { ShiftQuestion } from "../types";
+import { apiFetch } from "../auth/apiFetch";
 
 interface EmrUploadProps {
   onExtracted: (data: EmrExtractResult["extracted"] & {
@@ -210,7 +211,7 @@ export default function EmrUpload({
   const generateQuestions = useCallback(async (extracted: EmrExtractResult) => {
     onQuestionsLoading(true);
     try {
-      const response = await fetch("/api/generate-questions", {
+      const response = await apiFetch("/api/generate-questions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

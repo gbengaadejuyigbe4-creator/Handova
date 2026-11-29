@@ -52,8 +52,18 @@ self.addEventListener('activate', (event) => {
 
 // Fetch — network first, fall back to cache for offline support.
 self.addEventListener('fetch', (event) => {
+  const request = event.request;
+
+  // This worker handles ONLY this app's own pages and files (same-origin GET requests).
+  // Everything else goes straight to the network and is never stored: sign-in and database calls
+  // to Supabase, voice uploads, and any POST. Caching them would keep a person's profile and email
+  // on the device after sign-out and could serve them back offline.
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
   // Never cache API calls
-  if (event.request.url.includes('/api/')) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   // Navigation requests always try network first so nurses always get
   // the latest app after a deploy — never a stale cached shell.

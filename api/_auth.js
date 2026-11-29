@@ -36,8 +36,24 @@ const TIMEOUT_MS = 8000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+export const ALL_ROLES = ["nurse", "nurse_in_charge", "doctor", "admin"];
+
 export const patientRoute = (route) => ({ route, roles: PATIENT_ROLES });
 export const adminRoute = (route) => ({ route, roles: ADMIN_ROLES });
+
+/**
+ * The route where a person sets their own password. It differs from the others in three narrow ways,
+ * and only for this route:
+ *   always               the token is checked even while AUTH_ENFORCED is off, because the route
+ *                        changes a password and must know who is asking
+ *   allowPasswordChange  a person who still has a temporary password may use it (that is its purpose)
+ *   skipMfa              a doctor on first sign-in has no authenticator app yet
+ * Every other check still applies: a real token, an active and verified account, the role list and
+ * the request limit.
+ */
+export const accountRoute = (route) => ({
+  route, roles: ALL_ROLES, always: true, allowPasswordChange: true, skipMfa: true, limitPerHour: 10,
+});
 
 const MESSAGES = {
   sign_in_required: "Please sign in to continue.",
@@ -104,7 +120,7 @@ async function call(fetchFn, url, init) {
   }
 }
 
-async function writeAudit(fetchFn, cfg, row) {
+export async function writeAudit(fetchFn, cfg, row) {
   try {
     await call(fetchFn, `${cfg.url}/rest/v1/audit_log`, {
       method: "POST",
@@ -124,7 +140,7 @@ async function writeAudit(fetchFn, cfg, row) {
  */
 export async function authenticate(req, policy, deps = {}) {
   const env = deps.env || process.env;
-  if (!isEnforced(env)) return { allowed: true, enforced: false };
+  if (!policy.always && !isEnforced(env)) return { allowed: true, enforced: false };
 
   const fetchFn = deps.fetch || globalThis.fetch;
   const url = String(env.SUPABASE_URL || "").replace(/\/+$/, "");
@@ -180,13 +196,13 @@ export async function authenticate(req, policy, deps = {}) {
   if (!profile) return deny("account_not_found");
   if (profile.active !== true) return refuse("account_inactive");
   if (profile.verified !== true) return refuse("account_unverified");
-  if (profile.must_change_password === true) return refuse("password_change_required");
+  if (profile.must_change_password === true && !policy.allowPasswordChange) return refuse("password_change_required");
 
   // 3. Role
   if (!policy.roles.includes(profile.role)) return refuse("role_not_allowed");
 
   // 4. Authenticator-app code for doctors and admins
-  if (MFA_ROLES.includes(profile.role) && claims.aal !== "aal2") return refuse("mfa_required");
+  if (!policy.skipMfa && MFA_ROLES.includes(profile.role) && claims.aal !== "aal2") return refuse("mfa_required");
 
   // 5. Request limit, counted in one atomic step in the database
   const limit = Number(policy.limitPerHour) || Number(env.RATE_LIMIT_PER_HOUR) || DEFAULT_LIMIT_PER_HOUR;

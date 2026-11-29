@@ -19,6 +19,7 @@
  */
 
 import type { Patient } from "../types";
+import { apiFetch } from "../auth/apiFetch";
 
 // Robust JSON parser — handles thinking blocks, markdown fences, and preamble text
 function parseJsonSafely(raw: string): Record<string, unknown> {
@@ -122,7 +123,7 @@ export async function extractFromEmrPdf(file: File): Promise<EmrExtractResult> {
 
   const base64Data = await fileToBase64(file);
 
-  const response = await fetch("/api/extract-emr", {
+  const response = await apiFetch("/api/extract-emr", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -221,7 +222,7 @@ export async function extractFromImages(files: File[]): Promise<EmrExtractResult
     throw new Error(`Total upload is too large (limit ${MAX_UPLOAD_LABEL} in all). Please upload fewer or smaller images.`);
   }
 
-  const response = await fetch("/api/extract-emr", {
+  const response = await apiFetch("/api/extract-emr", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ documents }),
@@ -295,7 +296,7 @@ export async function extractFromText(rawText: string): Promise<EmrExtractResult
     throw new Error("Please enter at least some clinical text to extract from.");
   }
 
-  const response = await fetch("/api/extract-emr", {
+  const response = await apiFetch("/api/extract-emr", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ rawText: rawText.trim() }),

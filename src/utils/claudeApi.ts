@@ -17,13 +17,14 @@ import { buildStructuredPrompt, buildRawInputPrompt } from "./reportFormatter";
 import type { Patient, ShiftHeader } from "../types";
 import type { AppSettings } from "./settings";
 import { getRegionConfig } from "./regionConfig";
+import { apiFetch } from "../auth/apiFetch";
 
 // ─── SHARED FETCH ─────────────────────────────────────────────────────────────
 
 async function callGenerateAPI(prompt: string): Promise<string> {
   let response: Response;
   try {
-    response = await fetch("/api/generate", {
+    response = await apiFetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

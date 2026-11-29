@@ -3,8 +3,10 @@
  *
  * The single home for the recording settings and for the call to /api/transcribe.
  * useVoiceInput is the only recorder in the app and it reads everything from here.
- * When sign-in arrives (slice D), the token is added in sendForTranscription and nowhere else.
+ * The sign-in token is added by apiFetch, the one wrapper every API call goes through.
  */
+
+import { apiFetch } from "../auth/apiFetch";
 
 /** Same microphone settings as before. They are kept in one place so they can be tested on real recordings. */
 export const AUDIO_CONSTRAINTS: MediaStreamConstraints = {
@@ -79,7 +81,7 @@ export function cleanNotes(raw: unknown): SpeechNote[] {
 export async function sendForTranscription(
   blob: Blob,
   baseMime: string,
-  fetchFn: typeof fetch = (...args) => fetch(...args),
+  fetchFn: typeof fetch = (...args) => apiFetch(...args),
 ): Promise<TranscribeResult> {
   const form = new FormData();
   form.append("audio", blob, `recording.${extensionFor(baseMime)}`);

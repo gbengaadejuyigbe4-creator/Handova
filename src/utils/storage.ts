@@ -168,3 +168,14 @@ export function deleteCustomWard(ward: string): void {
     localStorage.setItem(KEYS.CUSTOM_WARDS, JSON.stringify(loadCustomWards().filter(w => w !== ward)));
   } catch {}
 }
+
+/**
+ * Removes everything about patients from this device: the report draft, past reports and past care
+ * plans. Used on sign-out and when a different person signs in on the same phone. Settings, the
+ * theme and the list of ward names are kept: they hold no patient information.
+ */
+export function clearPatientData() {
+  for (const key of [KEYS.DRAFT, KEYS.HISTORY, KEYS.PLANNER_HISTORY]) {
+    try { localStorage.removeItem(key); } catch {}
+  }
+}
