@@ -37,6 +37,19 @@ FIXTURES = {
         "Post operative day 2",
         "Patient stable, tolerating oral feeds, afebrile",
     ],
+    # Invented names only. The patient name sits in a header line with no medical words, which the
+    # old keyword filter dropped, while two doctors' names sit in consultation lines that it kept.
+    "names.pdf": [
+        HEADER,
+        "Patient Name: Ngozi Testpatient   Age: 34 years   Sex: Female",
+        "Ward: Female Medical   Bed: 4",
+        "12/03/26 Admitted with severe malaria",
+        "Consultation seen by: Dr Adewale Fakedoctor",
+        "Ass: severe malaria",
+        "Plan: IV artesunate 120mg, monitor vitals",
+        "Reviewed by Dr. Bisi Notreal, Consultant Physician",
+        "BP: 120/80 pulse: 80 temp: 36.8",
+    ],
     "blank.pdf": [],  # a page with no text at all, like a picture-only export
 }
 

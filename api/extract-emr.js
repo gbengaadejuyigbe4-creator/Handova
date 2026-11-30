@@ -17,6 +17,7 @@
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
+import { buildIdentityContext, checkPatientName } from "./_patientIdentity.js";
 
 
 function resolveSurgicalShorthand(allLines) {
@@ -149,6 +150,7 @@ function buildFullClinicalContext(rawText) {
   const prognosisTrend = detectPrognosisTrend(allLines);
   const recentEntries = getRecentClinicalEntries(rawText);
 
+  // The patient's name must never depend on the keyword filter below, so it gets its own block.
   let context = "";
 
   if (timeline) {
@@ -166,10 +168,12 @@ function buildFullClinicalContext(rawText) {
   context += `[PROGNOSIS TREND detected from full record]: ${prognosisTrend}\n---\n`;
   context += `[RECENT ENTRIES newest first]:\n${recentEntries}`;
 
-  return { context, prognosisTrend, surgeryName, dpoDay };
+  // The identity block goes to the extraction prompt only. It is kept out of the text returned to the
+  // app (filteredText), which is reused by other AI routes and must not carry header details.
+  return { context, promptContext: buildIdentityContext(rawText) + context, prognosisTrend, surgeryName, dpoDay };
 }
 
-function buildExtractionPrompt(context, prognosisTrend, surgeryName) {
+function buildExtractionPrompt(promptContext, prognosisTrend, surgeryName) {
   return `You are a clinical data extraction assistant for Handova, a Nigerian hospital nursing documentation system.
 
 The context below was built from a patient's COMPLETE EMR history from Medikal HMS Nigeria. It includes:
@@ -183,10 +187,11 @@ YOUR ROLE: Extract structured clinical information. You are a SCRIBE — never i
 
 CLINICAL CONTEXT:
 ---
-${context}
+${promptContext}
 ---
 
 RULES:
+0. PATIENT NAME — use [PATIENT NAME as labelled in the record] if it is not "none found", otherwise a name from [PATIENT HEADER]. NEVER use any name listed under [CLINICIAN NAMES], and never a doctor, nurse or next of kin. If you are not sure who the patient is, return "" (empty).
 1. PRIMARY DIAGNOSIS — from [PRIMARY DIAGNOSIS SCAN] block — what the patient came in with originally.
 2. CURRENT DIAGNOSIS — most recent Dx- or Ass: from [RECENT ENTRIES]. If post-op patient (3DPO etc), use [SURGICAL HISTORY] to name the actual surgery.
 3. PROGNOSIS TREND — use pre-detected value: "${prognosisTrend}" unless strong contradiction exists.
@@ -226,6 +231,15 @@ OUTPUT valid JSON only, no markdown:
   "flags": ["critically abnormal values or urgent findings"],
   "summary": "3-4 sentence clinical summary of current state, trajectory, and shift priority"
 }`;
+}
+
+// Re-checks the name in the AI's JSON against the clinician list. Returns the JSON string to send.
+function applyNameCheck(content, rawText) {
+  const parsed = JSON.parse(content);
+  const { name, nameCheck } = checkPatientName(parsed.name, rawText);
+  parsed.name = name;
+  parsed.nameCheck = nameCheck;
+  return JSON.stringify(parsed);
 }
 
 const AUTH_POLICY = patientRoute("/api/extract-emr");
@@ -335,7 +349,7 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
       content = content.replace(/^```json\n?|^```\n?|```$/gm, "").trim();
       const jsonMatch = content.match(/\{[\s\S]*\}/);
       if (jsonMatch) content = jsonMatch[0];
-      try { JSON.parse(content); } catch {
+      try { content = applyNameCheck(content, incomingText); } catch {
         throw new Error("AI returned unreadable data. Please try again.");
       }
 
@@ -425,12 +439,12 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
 
     console.log(`[Handova EMR v12.5] ${rawText.length} chars extracted — running full clinical scan`);
 
-    const { context, prognosisTrend, surgeryName, dpoDay } = buildFullClinicalContext(rawText);
+    const { context, promptContext, prognosisTrend, surgeryName, dpoDay } = buildFullClinicalContext(rawText);
 
     console.log(`[Handova EMR v12.5] Context built — trend: ${prognosisTrend}, surgery: ${surgeryName || "none"}`);
 
     const rawContent = await gemini(
-      buildExtractionPrompt(context, prognosisTrend, surgeryName),
+      buildExtractionPrompt(promptContext, prognosisTrend, surgeryName),
       { temperature: 0.1, maxOutputTokens: 2000 }
     );
 
@@ -441,7 +455,7 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
       .trim();
     const jm = content.match(/\{[\s\S]*\}/);
     if (jm) content = jm[0];
-    try { JSON.parse(content); } catch { throw new Error("AI returned unreadable data. Please try again."); }
+    try { content = applyNameCheck(content, rawText); } catch { throw new Error("AI returned unreadable data. Please try again."); }
 
     if (!content) throw new Error("Empty response from AI.");
 
