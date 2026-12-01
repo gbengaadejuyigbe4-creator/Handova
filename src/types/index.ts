@@ -81,6 +81,50 @@ export interface VitalSigns {
   rbs: string;      // mmol/L or mg/dL
 }
 
+// ─── STRUCTURED RECORD ───────────────────────────────────────────────────────
+
+/**
+ * One reading or entry taken from the EMR text, with its time and the line it came from.
+ * Built on the server (api/_record.js) from the full record. Read only: nothing is guessed,
+ * so a time that was not in the record is null.
+ */
+export interface Observation {
+  id: string;
+  kind: "vital" | "medication_given" | "medication_ordered" | "lab_line";
+  label: "bp" | "pulse" | "temp" | "spo2" | "respRate" | "rbs" | null;
+  value: string;
+  numbers: number[];
+  unit: string | null;
+  at: {
+    date: string | null;      // YYYY-MM-DD, null when the record gave no usable date
+    time: string | null;      // HH:MM, 24 hour
+    dateText: string | null;  // the date as written
+    certainty: "exact" | "date_only" | "unknown";
+    from: "line" | "line+nearby" | "nearby"; // "nearby" = taken from an earlier line
+  };
+  shift: "Morning" | "Afternoon" | "Night/Evening" | null;
+  section: string | null;
+  source: { line: number; text: string };
+}
+
+export interface PatientRecord {
+  observations: Observation[];
+  coverage: {
+    dateOrder?: { found: string; used: string; assumed: boolean; dayFirstEvidence: number; monthFirstEvidence: number; ambiguousDates: number };
+    lines: number;
+    sections: string[];
+    byKind: Record<string, number>;
+    byLabel: Record<string, number>;
+    undated: number;
+    nearbyTime: number;
+    vitalLinesSeen: number;
+    vitalLinesUnread: number;
+    vitalReadingsRejected?: number;
+    zeroPlaceholders?: number;
+    truncated: boolean;
+  };
+}
+
 /**
  * A single inpatient on the ward during the shift.
  * This maps directly to one "INPATIENT N" block in the final report.
@@ -111,6 +155,9 @@ export interface Patient {
 
   // Filtered EMR clinical text from PDF upload — passed into AI prompt for rich note generation
   emrClinicalText?: string;
+
+  // Time-stamped readings from the EMR (see PatientRecord). Kept on the device with the patient.
+  record?: PatientRecord;
 
   // AI-generated shift assessment questions — generated automatically after EMR upload.
   // Each question is specific to this patient's clinical picture.

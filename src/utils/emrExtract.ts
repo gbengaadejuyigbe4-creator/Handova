@@ -18,7 +18,7 @@
  * Author: Gbenga Adejuyigbe, RN, BNSc
  */
 
-import type { Patient } from "../types";
+import type { Patient, PatientRecord } from "../types";
 import { apiFetch } from "../auth/apiFetch";
 
 // Robust JSON parser — handles thinking blocks, markdown fences, and preamble text
@@ -46,6 +46,14 @@ export interface EmrExtractResult {
   flags: string[];
   summary: string;
   emrClinicalText: string;  // The filtered clinical text — used in AI note generation
+  record?: PatientRecord;   // Time-stamped readings from the full record; absent if the server did not send one
+}
+
+/** Accepts the server's record only if it has the expected shape. Anything else is dropped, never repaired. */
+export function readRecord(raw: unknown): PatientRecord | undefined {
+  const r = raw as PatientRecord | undefined;
+  if (!r || !Array.isArray(r.observations) || typeof r.coverage !== "object" || r.coverage === null) return undefined;
+  return r;
 }
 
 // Vercel rejects request bodies over ~4.5MB, and base64 adds about 33%.
@@ -176,6 +184,7 @@ export async function extractFromEmrPdf(file: File): Promise<EmrExtractResult> {
 
   return {
     emrClinicalText,
+    record: readRecord(data.record),
     extracted: {
       name: (parsed.name as string) || "",
       age: (parsed.age as string) || "",
@@ -268,6 +277,7 @@ export async function extractFromImages(files: File[]): Promise<EmrExtractResult
 
   return {
     emrClinicalText,
+    record: readRecord(data.record),
     extracted: {
       name: (parsed.name as string) || "",
       age: (parsed.age as string) || "",
@@ -342,6 +352,7 @@ export async function extractFromText(rawText: string): Promise<EmrExtractResult
 
   return {
     emrClinicalText,
+    record: readRecord(data.record),
     extracted: {
       name: (parsed.name as string) || "",
       age: (parsed.age as string) || "",

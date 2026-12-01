@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { extractFromEmrPdf, extractFromText, extractFromImages } from "../utils/emrExtract";
 import type { EmrExtractResult } from "../utils/emrExtract";
-import type { ShiftQuestion } from "../types";
+import type { PatientRecord, ShiftQuestion } from "../types";
 import { apiFetch } from "../auth/apiFetch";
 
 interface EmrUploadProps {
@@ -29,6 +29,7 @@ interface EmrUploadProps {
     flags?: string[];
     pendingLabsNote?: string;
     emrClinicalText?: string;
+    record?: PatientRecord;
   }) => void;
   onQuestionsGenerated: (questions: ShiftQuestion[]) => void;
   onQuestionsLoading: (loading: boolean) => void;
@@ -274,6 +275,7 @@ export default function EmrUpload({
       flags: result.flags,
       pendingLabsNote,
       emrClinicalText: result.emrClinicalText || "",
+      record: result.record,
     });
 
     setApplied(true);

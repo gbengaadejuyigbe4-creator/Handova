@@ -18,6 +18,7 @@ import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
 import { buildIdentityContext, checkPatientName } from "./_patientIdentity.js";
+import { buildRecord } from "./_record.js";
 
 
 function resolveSurgicalShorthand(allLines) {
@@ -360,6 +361,7 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
         prognosisTrend: "UNCERTAIN",
         surgeryName: "",
         dpoDay: "",
+        record: buildRecord(incomingText),
       }));
       return;
     } catch (err) {
@@ -468,6 +470,8 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
       prognosisTrend,
       surgeryName,
       dpoDay,
+      // Time-stamped observations read from the FULL record (not the 80-line summary above).
+      record: buildRecord(rawText),
     }));
 
   } catch (err) {

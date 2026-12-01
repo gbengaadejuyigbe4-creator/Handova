@@ -76,7 +76,8 @@ export function saveToHistory(header: ShiftHeader, patients: Patient[], report: 
       savedAt: new Date().toISOString(),
       report,
       header,
-      patients,
+      // The record is left out of history: it is large and history is capped by device storage.
+      patients: patients.map(({ record: _record, ...rest }) => rest as Patient),
     };
     localStorage.setItem(KEYS.HISTORY, JSON.stringify([entry, ...history].slice(0, MAX_HISTORY)));
   } catch {}

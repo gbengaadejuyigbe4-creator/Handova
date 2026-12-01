@@ -10,7 +10,7 @@
  */
 
 import { useState, useCallback } from "react";
-import type { Patient, VitalSigns, ArrivalType, Gender, ShiftQuestion } from "../types";
+import type { Patient, PatientRecord, VitalSigns, ArrivalType, Gender, ShiftQuestion } from "../types";
 import { EMPTY_VITALS, DEFAULT_CONDITION } from "../utils/clinicalConstants";
 import { generateNursesNote } from "../utils/claudeApi";
 import type { ShiftHeader } from "../types";
@@ -41,6 +41,7 @@ interface ExtractedPatientData {
   unreviewedResults?: string[];
   flags?: string[];
   emrClinicalText?: string;
+  record?: PatientRecord;
 }
 
 interface UsePatientFormProps {
@@ -205,6 +206,8 @@ export function usePatientForm({ patientId, header, onUpdate, initialData, setti
       const updated = {
         ...prev,
         ...(emr.emrClinicalText && { emrClinicalText: emr.emrClinicalText }),
+        // Always overwritten (even with nothing) so a previous upload's readings never stay attached to this patient
+        record: emr.record,
         ...(emr.name && { name: emr.name }),
         ...(emr.age && { age: emr.age }),
         ...(emr.gender && { gender: emr.gender as Gender }),

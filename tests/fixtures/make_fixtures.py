@@ -50,6 +50,20 @@ FIXTURES = {
         "Reviewed by Dr. Bisi Notreal, Consultant Physician",
         "BP: 120/80 pulse: 80 temp: 36.8",
     ],
+    # Three timed sets of vitals, newest first as the hospital system lists them. Invented values.
+    "timeline.pdf": [
+        HEADER,
+        "vitalsigns",
+        "13/03/26 08:00 am",
+        "BP: 120/80 pulse: 80 temp: 36.8",
+        "12/03/26 02:30 pm",
+        "BP: 130/85 pulse: 92 temp: 37.4",
+        "12/03/26 08:15 am",
+        "BP: 150/95 pulse: 104 temp: 38.2",
+        "Drug admin",
+        "12/03/26 09:00 am",
+        "Tab Paracetamol 1g stat",
+    ],
     "blank.pdf": [],  # a page with no text at all, like a picture-only export
 }
 
