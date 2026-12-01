@@ -30,9 +30,14 @@ function numberKey(token) {
   return Number.isFinite(n) ? String(n) : token;
 }
 
+// Record references the AI writes beside a statement: "(F7)", "(R16)", "(R46-R48)", "(F4, R16)".
+// They point at the record; they are not clinical figures, so they must not be checked as figures.
+const CITATION_LABEL = /\b[FR]\d{1,3}(?:\s*[-\u2013]\s*[FR]?\d{1,3})?\b/g;
+
 /**
  * Returns the figures in `text` that do not appear anywhere in `recordText`.
- * Whole numbers below 10, years, and numbers followed by a time unit are ignored.
+ * Whole numbers below 10, years, numbers followed by a time unit, and record
+ * references such as (R16) or (F7) are ignored.
  */
 export function findUngroundedNumbers(text, recordText) {
   const record = new Set();
@@ -42,7 +47,7 @@ export function findUngroundedNumbers(text, recordText) {
   }
 
   const missing = [];
-  const source = String(text || "");
+  const source = String(text || "").replace(CITATION_LABEL, " ");
   for (const m of source.matchAll(/\d+(?:\.\d+)?/g)) {
     const token = m[0];
     const isDecimal = token.includes(".");
@@ -70,6 +75,19 @@ export function stripRiskLevelWords(summary) {
     .trim();
 }
 
+// Specific treatments or procedures. A nurse-facing draft may say "discuss with the physician"; it must
+// not name a treatment to start. This is a safety net on top of the prompt, not a complete list.
+const TREATMENT_TERMS =
+  /\b(?:vasopressors?|inotropes?|noradrenaline|norepinephrine|adrenaline|epinephrine|dopamine|dobutamine|vasopressin|fluid\s+bolus|bolus|fluid\s+resuscitation|intubat\w*|mechanical\s+ventilation|thromboly\w*|alteplase|tpa|defibrillat\w*|cardioversion|transfus\w*)\b/i;
+
+export const TREATMENT_REPLACEMENT =
+  "Discuss with the physician what this patient needs. Escalate per your unit's protocol.";
+
+/** True when a suggested action names a specific treatment or procedure. */
+export function namesTreatment(text) {
+  return TREATMENT_TERMS.test(String(text || ""));
+}
+
 /**
  * Validates and tidies the AI's reply. Throws if it is not usable.
  */
@@ -91,6 +109,10 @@ export function normalizeFlagsResult(result, recordText = "") {
         severity,
         action: asText(f.action),
       };
+      if (namesTreatment(flag.action)) {
+        flag.action = TREATMENT_REPLACEMENT;
+        flag.actionReplaced = true; // the AI named a treatment; the nurse sees a plain escalation prompt instead
+      }
       const unverified = findUngroundedNumbers(`${flag.title} ${flag.detail} ${flag.action}`, recordText);
       if (unverified.length > 0) flag.unverifiedNumbers = unverified;
       return flag;

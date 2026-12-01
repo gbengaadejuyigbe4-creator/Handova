@@ -19,6 +19,7 @@ import {
   MessageSquare, BookOpen, X, Plus, Users, Shield,
   TriangleAlert, Eye, Zap, ChevronUp, History,
 } from "lucide-react";
+import { SHOW_AI_RATINGS } from "../utils/flagDisplay";
 import { extractFromEmrPdf } from "../utils/emrExtract";
 import SpecialistSection from "./SpecialistSection";
 import TranscriptNotes from "./TranscriptNotes";
@@ -222,32 +223,37 @@ function newPatient(): PatientEntry {
 
 // ─── SUBCOMPONENTS ────────────────────────────────────────────────────────────
 
-function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
+const NEUTRAL_FLAG_STYLE = { bg: "bg-slate-50", border: "border-slate-200", icon: "text-slate-500", badge: "" };
+
+export function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
   const [expanded, setExpanded] = useState(true);
   if (!flags.flags?.length) return null;
+  const rated = SHOW_AI_RATINGS;
 
   return (
-    <div className="rounded-xl overflow-hidden border border-red-200" style={{ background: '#FFF8F8' }}>
+    <div className={`rounded-xl overflow-hidden border ${rated ? "border-red-200" : "border-slate-200"}`} style={{ background: rated ? '#FFF8F8' : '#FFFFFF' }}>
       <button
         onClick={() => setExpanded(p => !p)}
         className="w-full flex items-center justify-between px-4 py-3 text-left"
-        style={{ background: '#FFF4F3' }}
+        style={{ background: rated ? '#FFF4F3' : '#F8FAFC' }}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-red-100 border border-red-200 flex items-center justify-center flex-shrink-0">
-            <TriangleAlert size={13} className="text-red-600" />
+          <div className={`w-7 h-7 rounded-lg border flex items-center justify-center flex-shrink-0 ${rated ? "bg-red-100 border-red-200" : "bg-slate-100 border-slate-200"}`}>
+            <TriangleAlert size={13} className={rated ? "text-red-600" : "text-slate-500"} />
           </div>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
-            <span className="text-xs font-bold text-red-800 whitespace-nowrap">Predictive Clinical Flags</span>
+            <span className={`text-xs font-bold whitespace-nowrap ${rated ? "text-red-800" : "text-slate-800"}`}>Predictive Clinical Flags</span>
             <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">AI draft</span>
-            <span className="text-[11px] text-red-600 whitespace-nowrap">— {flags.flags.length} flag{flags.flags.length !== 1 ? "s" : ""} detected</span>
+            <span className={`text-[11px] whitespace-nowrap ${rated ? "text-red-600" : "text-slate-600"}`}>— {flags.flags.length} point{flags.flags.length !== 1 ? "s" : ""} to review</span>
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
-          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${RISK_COLOURS[flags.overallRisk]}`}>
-            {flags.overallRisk} RISK
-          </span>
-          {expanded ? <ChevronUp size={13} className="text-red-400" /> : <ChevronDown size={13} className="text-red-400" />}
+          {rated && (
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border whitespace-nowrap ${RISK_COLOURS[flags.overallRisk]}`}>
+              {flags.overallRisk} RISK
+            </span>
+          )}
+          {expanded ? <ChevronUp size={13} className={rated ? "text-red-400" : "text-slate-400"} /> : <ChevronDown size={13} className={rated ? "text-red-400" : "text-slate-400"} />}
         </div>
       </button>
 
@@ -257,9 +263,9 @@ function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
             <span className="sm:hidden">AI draft. Verify against the chart before acting. Not a validated rule.</span>
             <span className="hidden sm:inline">{flags.notice || "AI-generated draft. Verify against the patient's chart before acting. Not a validated clinical rule."}</span>
           </p>
-          <p className="text-[11px] text-red-700 italic leading-relaxed">{flags.riskSummary}</p>
+          <p className={`text-[11px] italic leading-relaxed ${rated ? "text-red-700" : "text-slate-700"}`}>{flags.riskSummary}</p>
           {flags.flags.map((flag, i) => {
-            const style = SEVERITY_STYLES[flag.severity] || SEVERITY_STYLES.WATCH;
+            const style = rated ? (SEVERITY_STYLES[flag.severity] || SEVERITY_STYLES.WATCH) : NEUTRAL_FLAG_STYLE;
             return (
               <div key={i} className={`rounded-xl border ${style.border} ${style.bg} p-3.5 space-y-2`}>
                 <div className="flex items-center justify-between">
@@ -267,9 +273,11 @@ function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
                     <Shield size={12} className={style.icon} />
                     <span className="text-xs font-bold text-slate-800">{flag.title}</span>
                   </div>
-                  <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${style.badge}`}>
-                    {flag.severity}
-                  </span>
+                  {rated && (
+                    <span className={`text-[9px] font-bold px-2 py-0.5 rounded-full ${style.badge}`}>
+                      {flag.severity}
+                    </span>
+                  )}
                 </div>
                 <p className="text-[11px] text-slate-700 leading-relaxed">{flag.detail}</p>
                 <div className="flex items-start gap-1.5 pt-1 border-t border-slate-200">

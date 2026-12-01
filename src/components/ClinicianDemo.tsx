@@ -15,6 +15,7 @@
 
 import { useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import { SHOW_AI_RATINGS } from "../utils/flagDisplay";
 import {
   DEMO_PATIENTS,
   type DemoFact,
@@ -139,7 +140,9 @@ function GapCard({ gap, facts }: { gap: DemoGap; facts: FactRef[] }) {
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="text-sm font-semibold text-slate-800">{gap.missing}</span>
         <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-white border border-slate-300 text-slate-700">{GAP_LABEL[gap.state]}</span>
-        <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${URGENCY_STYLE[gap.urgency]}`}>{gap.urgency}</span>
+        {SHOW_AI_RATINGS && (
+          <span className={`text-[10px] px-1.5 py-0.5 rounded-full border ${URGENCY_STYLE[gap.urgency]}`}>{gap.urgency}</span>
+        )}
         <CoverageBadge coverage={gap.coverage} />
       </div>
       <p className="text-xs text-slate-700"><b>Why it may matter:</b> {gap.why}</p>
