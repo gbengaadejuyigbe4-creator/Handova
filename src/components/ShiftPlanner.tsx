@@ -75,6 +75,7 @@ interface ShiftPlan {
   nursePriorities?: NursePriority[];
   plan: PlanItem[];
   drugSafetyFlags?: DrugSafetyFlag[];
+  drugCheck?: { status: "done" | "failed" | "not_run"; message: string };
   escalationTriggers: string[];
   endOfShiftNote: string;
   nurseThinkingPrompt?: string;
@@ -88,18 +89,19 @@ interface ShiftPlan {
 
 interface HandoverBriefItem {
   patientName: string;
-  priority: "IMMEDIATE" | "HIGH" | "WATCH" | "STABLE";
-  emoji: string;
   firstAction: string;
   clinicalReason: string;
   pending: string;
+  unverifiedNumbers?: string[];
 }
 
+// The AI's own priority, emoji and complexity ratings are not part of the brief any more.
 interface HandoverBrief {
   brief: HandoverBriefItem[];
   wardOverview: string;
   mostImportant: string;
-  shiftComplexity: "LOW" | "MODERATE" | "HIGH" | "CRITICAL";
+  mostImportantUnverified?: string[];
+  notice?: string;
 }
 
 interface ShiftUpdate {
@@ -182,13 +184,6 @@ const RISK_COLOURS: Record<string, string> = {
   MODERATE: "bg-amber-100 text-amber-800 border-amber-200",
   HIGH: "bg-red-100 text-red-800 border-red-200",
   CRITICAL: "bg-red-600 text-white border-red-700",
-};
-
-const HANDOVER_PRIORITY_STYLES: Record<string, { bg: string; border: string; text: string }> = {
-  IMMEDIATE: { bg: "bg-red-50", border: "border-red-300", text: "text-red-800" },
-  HIGH: { bg: "bg-amber-50", border: "border-amber-300", text: "text-amber-800" },
-  WATCH: { bg: "bg-blue-50", border: "border-blue-200", text: "text-blue-800" },
-  STABLE: { bg: "bg-green-50", border: "border-green-200", text: "text-green-800" },
 };
 
 // ─── UTILS ────────────────────────────────────────────────────────────────────
@@ -298,7 +293,16 @@ export function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
   );
 }
 
-function HandoverBriefPanel({
+function UnverifiedFigures({ figures }: { figures?: string[] }) {
+  if (!figures?.length) return null;
+  return (
+    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1 mt-1">
+      Figures not found in the plan summaries: {figures.join(", ")}. Verify before relying on this.
+    </p>
+  );
+}
+
+export function HandoverBriefPanel({
   brief,
   onCopy,
   copied,
@@ -307,86 +311,66 @@ function HandoverBriefPanel({
   onCopy: () => void;
   copied: boolean;
 }) {
-  const COMPLEXITY_COLOURS: Record<string, string> = {
-    LOW: "bg-green-100 text-green-800",
-    MODERATE: "bg-amber-100 text-amber-800",
-    HIGH: "bg-red-100 text-red-800",
-    CRITICAL: "bg-red-600 text-white",
-  };
-
   return (
-    <div className="rounded-2xl border border-indigo-200 overflow-hidden fade-up"
-      style={{ background: '#F3F7FB' }}>
+    <div className="rounded-2xl border border-slate-200 overflow-hidden fade-up bg-white">
 
       {/* Header */}
-      <div className="px-5 py-4 border-b border-indigo-100 flex items-center justify-between"
-        style={{ background: '#E4ECF5' }}>
+      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
         <div className="flex items-center gap-3">
           <div className="icon-container-indigo">
             <ClipboardList size={16} className="text-indigo-600" />
           </div>
           <div>
-            <p className="text-sm font-bold text-indigo-900">Handover Brief</p>
-            <p className="text-[11px] text-indigo-600 mt-0.5">Risk-stratified · {brief.brief.length} patient{brief.brief.length !== 1 ? "s" : ""}</p>
+            <p className="text-sm font-bold text-slate-900">Handover Brief</p>
+            <p className="text-[11px] text-slate-600 mt-0.5">AI draft · {brief.brief.length} patient{brief.brief.length !== 1 ? "s" : ""}, in the order you entered them</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${COMPLEXITY_COLOURS[brief.shiftComplexity]}`}>
-            {brief.shiftComplexity} complexity
-          </span>
-          <button onClick={onCopy}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-50 transition-colors">
-            {copied ? <Check size={11} /> : <Copy size={11} />}
-            {copied ? "Copied" : "Copy brief"}
-          </button>
-        </div>
+        <button onClick={onCopy}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors">
+          {copied ? <Check size={11} /> : <Copy size={11} />}
+          {copied ? "Copied" : "Copy brief"}
+        </button>
       </div>
 
-      {/* Most important */}
-      <div className="px-5 py-3 border-b border-indigo-100"
-        style={{ background: 'rgba(99,102,241,0.04)' }}>
+      {brief.notice && (
+        <p className="px-5 py-2 text-[11px] text-amber-900 bg-amber-50 border-b border-amber-100">{brief.notice}</p>
+      )}
+
+      {/* Point to hear first */}
+      <div className="px-5 py-3 border-b border-slate-200">
         <div className="flex items-start gap-2">
-          <Zap size={13} className="text-indigo-500 flex-shrink-0 mt-0.5" />
-          <p className="text-xs font-bold text-indigo-800 leading-relaxed">{brief.mostImportant}</p>
+          <Zap size={13} className="text-slate-500 flex-shrink-0 mt-0.5" />
+          <div>
+            <p className="text-xs font-bold text-slate-800 leading-relaxed">{brief.mostImportant}</p>
+            <UnverifiedFigures figures={brief.mostImportantUnverified} />
+          </div>
         </div>
       </div>
 
       {/* Patient list */}
-      <div className="divide-y divide-indigo-50">
-        {brief.brief.map((item, i) => {
-          const style = HANDOVER_PRIORITY_STYLES[item.priority] || HANDOVER_PRIORITY_STYLES.STABLE;
-          return (
-            <div key={i} className={`px-5 py-4 ${style.bg}`}>
-              <div className="flex items-start gap-3">
-                <span className="text-xl flex-shrink-0">{item.emoji}</span>
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <p className={`text-xs font-bold ${style.text}`}>{item.patientName}</p>
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${style.border} ${style.text}`}>
-                      {item.priority}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-800 leading-relaxed mb-1">
-                    <span className="font-semibold">Action: </span>{item.firstAction}
-                  </p>
-                  <p className="text-[11px] text-slate-600 leading-relaxed mb-1">
-                    <span className="font-semibold">Why: </span>{item.clinicalReason}
-                  </p>
-                  {item.pending && (
-                    <p className="text-[11px] text-amber-700 leading-relaxed">
-                      <span className="font-semibold">Pending: </span>{item.pending}
-                    </p>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })}
+      <div className="divide-y divide-slate-100">
+        {brief.brief.map((item, i) => (
+          <div key={i} className="px-5 py-4">
+            <p className="text-xs font-bold text-slate-900 mb-1.5">{item.patientName}</p>
+            <p className="text-xs text-slate-800 leading-relaxed mb-1">
+              <span className="font-semibold">To raise: </span>{item.firstAction}
+            </p>
+            <p className="text-[11px] text-slate-600 leading-relaxed mb-1">
+              <span className="font-semibold">Why: </span>{item.clinicalReason}
+            </p>
+            {item.pending && (
+              <p className="text-[11px] text-slate-700 leading-relaxed">
+                <span className="font-semibold">Pending: </span>{item.pending}
+              </p>
+            )}
+            <UnverifiedFigures figures={item.unverifiedNumbers} />
+          </div>
+        ))}
       </div>
 
       {/* Ward overview */}
-      <div className="px-5 py-3 border-t border-indigo-100">
-        <p className="text-[11px] text-indigo-700 leading-relaxed italic">{brief.wardOverview}</p>
+      <div className="px-5 py-3 border-t border-slate-200">
+        <p className="text-[11px] text-slate-700 leading-relaxed italic">{brief.wardOverview}</p>
       </div>
     </div>
   );
@@ -625,7 +609,6 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
         diagnosis: p.extracted?.extracted?.currentDiagnosis || "",
         planSummary: p.plan?.summary || "",
         flags: p.flags?.flags || [],
-        overallRisk: p.flags?.overallRisk || "UNKNOWN",
         endOfShiftNote: p.plan?.endOfShiftNote || "",
         checkedCount: p.checkedItems.size,
         totalCount: p.plan?.plan?.length || 0,
@@ -653,13 +636,13 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     if (!handoverBrief) return;
     const text = [
       "HANDOVER BRIEF",
-      `Shift: ${shiftStart || "—"} – ${shiftEnd || "—"} · Complexity: ${handoverBrief.shiftComplexity}`,
+      `Shift: ${shiftStart || "—"} – ${shiftEnd || "—"} · AI draft, check against the charts`,
       "",
       `${handoverBrief.mostImportant}`,
       "",
       ...handoverBrief.brief.map(b => [
-        `${b.emoji} ${b.patientName} — ${b.priority}`,
-        `  Action: ${b.firstAction}`,
+        b.patientName,
+        `  To raise: ${b.firstAction}`,
         `  Why: ${b.clinicalReason}`,
         b.pending ? `  Pending: ${b.pending}` : "",
       ].filter(Boolean).join("\n")),
@@ -1286,6 +1269,14 @@ function PatientCard({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {/* Drug check did not run: never let this look like "no flags" */}
+              {patient.plan.drugCheck && patient.plan.drugCheck.status !== "done" && (
+                <div role="alert" className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-3">
+                  <p className="text-xs font-bold text-orange-800">Drug check not done</p>
+                  <p className="text-xs text-orange-900 mt-0.5">{patient.plan.drugCheck.message}</p>
                 </div>
               )}
 

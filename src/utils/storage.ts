@@ -21,6 +21,43 @@ const KEYS = {
 
 const MAX_HISTORY = 20;
 
+// ─── SAVE FAILURES ───────────────────────────────────────────────────────────
+// A save that fails (device storage full or blocked) must never look like it worked.
+// Every write goes through writeItem(), which tells the app once when saving starts failing
+// and once when it works again.
+
+export const STORAGE_FAILED_MESSAGE =
+  "This device could not save your work. It may be full or blocked. Copy anything important now, and free up space on the phone.";
+
+export const STORAGE_EVENT = "handova:storage-status";
+let storageFailing = false;
+
+export function isStorageFailing(): boolean {
+  return storageFailing;
+}
+
+function setStorageFailing(failing: boolean): void {
+  if (storageFailing === failing) return;
+  storageFailing = failing;
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new CustomEvent(STORAGE_EVENT, { detail: { failing } }));
+    }
+  } catch {}
+}
+
+/** Writes one item. Returns true only if it was really saved. */
+function writeItem(key: string, value: string): boolean {
+  try {
+    localStorage.setItem(key, value);
+    setStorageFailing(false);
+    return true;
+  } catch {
+    setStorageFailing(true);
+    return false;
+  }
+}
+
 // ─── DRAFT ───────────────────────────────────────────────────────────────────
 
 export interface DraftState {
@@ -29,10 +66,13 @@ export interface DraftState {
   savedAt: string;
 }
 
-export function saveDraft(header: ShiftHeader, patients: Patient[]): void {
+export function saveDraft(header: ShiftHeader, patients: Patient[]): boolean {
   try {
-    localStorage.setItem(KEYS.DRAFT, JSON.stringify({ header, patients, savedAt: new Date().toISOString() }));
-  } catch {}
+    return writeItem(KEYS.DRAFT, JSON.stringify({ header, patients, savedAt: new Date().toISOString() }));
+  } catch {
+    setStorageFailing(true);
+    return false;
+  }
 }
 
 export function loadDraft(): DraftState | null {
@@ -64,7 +104,7 @@ export interface HistoryEntry {
   patients: Patient[];
 }
 
-export function saveToHistory(header: ShiftHeader, patients: Patient[], report: string): void {
+export function saveToHistory(header: ShiftHeader, patients: Patient[], report: string): boolean {
   try {
     const history = loadHistory();
     const entry: HistoryEntry = {
@@ -79,8 +119,11 @@ export function saveToHistory(header: ShiftHeader, patients: Patient[], report: 
       // The record is left out of history: it is large and history is capped by device storage.
       patients: patients.map(({ record: _record, ...rest }) => rest as Patient),
     };
-    localStorage.setItem(KEYS.HISTORY, JSON.stringify([entry, ...history].slice(0, MAX_HISTORY)));
-  } catch {}
+    return writeItem(KEYS.HISTORY, JSON.stringify([entry, ...history].slice(0, MAX_HISTORY)));
+  } catch {
+    setStorageFailing(true);
+    return false;
+  }
 }
 
 export function loadHistory(): HistoryEntry[] {
@@ -90,10 +133,12 @@ export function loadHistory(): HistoryEntry[] {
   } catch { return []; }
 }
 
-export function deleteHistoryEntry(id: string): void {
+export function deleteHistoryEntry(id: string): boolean {
   try {
-    localStorage.setItem(KEYS.HISTORY, JSON.stringify(loadHistory().filter(e => e.id !== id)));
-  } catch {}
+    return writeItem(KEYS.HISTORY, JSON.stringify(loadHistory().filter(e => e.id !== id)));
+  } catch {
+    return false;
+  }
 }
 
 // ─── PLANNER HISTORY ─────────────────────────────────────────────────────────
@@ -120,7 +165,7 @@ export interface PlannerHistoryEntry {
   };
 }
 
-export function savePlannerEntry(entry: Omit<PlannerHistoryEntry, "id" | "savedAt">): void {
+export function savePlannerEntry(entry: Omit<PlannerHistoryEntry, "id" | "savedAt">): boolean {
   try {
     const history = loadPlannerHistory();
     const full: PlannerHistoryEntry = {
@@ -128,8 +173,11 @@ export function savePlannerEntry(entry: Omit<PlannerHistoryEntry, "id" | "savedA
       id: Date.now().toString(),
       savedAt: new Date().toISOString(),
     };
-    localStorage.setItem(KEYS.PLANNER_HISTORY, JSON.stringify([full, ...history].slice(0, MAX_HISTORY)));
-  } catch {}
+    return writeItem(KEYS.PLANNER_HISTORY, JSON.stringify([full, ...history].slice(0, MAX_HISTORY)));
+  } catch {
+    setStorageFailing(true);
+    return false;
+  }
 }
 
 export function loadPlannerHistory(): PlannerHistoryEntry[] {
@@ -139,10 +187,12 @@ export function loadPlannerHistory(): PlannerHistoryEntry[] {
   } catch { return []; }
 }
 
-export function deletePlannerEntry(id: string): void {
+export function deletePlannerEntry(id: string): boolean {
   try {
-    localStorage.setItem(KEYS.PLANNER_HISTORY, JSON.stringify(loadPlannerHistory().filter(e => e.id !== id)));
-  } catch {}
+    return writeItem(KEYS.PLANNER_HISTORY, JSON.stringify(loadPlannerHistory().filter(e => e.id !== id)));
+  } catch {
+    return false;
+  }
 }
 
 // ─── CUSTOM WARDS ────────────────────────────────────────────────────────────
@@ -154,20 +204,24 @@ export function loadCustomWards(): string[] {
   } catch { return []; }
 }
 
-export function saveCustomWard(ward: string): void {
+export function saveCustomWard(ward: string): boolean {
   try {
     const trimmed = ward.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     const existing = loadCustomWards();
-    if (existing.some(w => w.toLowerCase() === trimmed.toLowerCase())) return;
-    localStorage.setItem(KEYS.CUSTOM_WARDS, JSON.stringify([trimmed, ...existing]));
-  } catch {}
+    if (existing.some(w => w.toLowerCase() === trimmed.toLowerCase())) return true;
+    return writeItem(KEYS.CUSTOM_WARDS, JSON.stringify([trimmed, ...existing]));
+  } catch {
+    return false;
+  }
 }
 
-export function deleteCustomWard(ward: string): void {
+export function deleteCustomWard(ward: string): boolean {
   try {
-    localStorage.setItem(KEYS.CUSTOM_WARDS, JSON.stringify(loadCustomWards().filter(w => w !== ward)));
-  } catch {}
+    return writeItem(KEYS.CUSTOM_WARDS, JSON.stringify(loadCustomWards().filter(w => w !== ward)));
+  } catch {
+    return false;
+  }
 }
 
 /**

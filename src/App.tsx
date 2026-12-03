@@ -22,7 +22,7 @@ import AppNav from "./components/AppNav";
 import { useRoute } from "./hooks/useRoute";
 import AccountMenu from "./auth/AccountMenu";
 import { useShiftReport } from "./hooks/useShiftReport";
-import { saveDraft, loadDraft, clearDraft, hasDraft, saveToHistory } from "./utils/storage";
+import { saveDraft, loadDraft, clearDraft, hasDraft, saveToHistory, isStorageFailing, STORAGE_EVENT, STORAGE_FAILED_MESSAGE } from "./utils/storage";
 import { buildFullReport } from "./utils/reportFormatter";
 import { loadSettings, AppSettings } from "./utils/settings";
 import { t, getDir, Language } from "./utils/i18n";
@@ -151,6 +151,14 @@ export default function App() {
     if (showLanding) return;
     saveDraft(header, patients);
   });
+
+  // Shown whenever the device cannot save: a failed save must never look like a saved one.
+  const [storageFailing, setStorageFailing] = useState(isStorageFailing());
+  useEffect(() => {
+    const onStatus = (e: Event) => setStorageFailing(Boolean((e as CustomEvent).detail?.failing));
+    window.addEventListener(STORAGE_EVENT, onStatus);
+    return () => window.removeEventListener(STORAGE_EVENT, onStatus);
+  }, []);
 
   const [isAutoGenerating, setIsAutoGenerating] = useState(false);
   const [autoGenerateProgress, setAutoGenerateProgress] = useState({ current: 0, total: 0 });
@@ -283,6 +291,12 @@ export default function App() {
               </li>
             ))}
           </ol>
+        </div>
+      )}
+
+      {storageFailing && (
+        <div role="alert" className="bg-orange-50 border-b border-orange-300">
+          <p className="max-w-4xl mx-auto px-3 sm:px-4 py-2 text-xs font-medium text-orange-900">{STORAGE_FAILED_MESSAGE}</p>
         </div>
       )}
 

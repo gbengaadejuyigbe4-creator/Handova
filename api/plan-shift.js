@@ -12,7 +12,9 @@ import { guard, patientRoute } from "./_auth.js";
 
 // ─── DRUG INTERACTION CHECK ───────────────────────────────────────────────────
 async function checkDrugInteractions(allMedications, currentDiagnosis, initialDiagnosis) {
-  if (!allMedications || typeof allMedications !== "string" || allMedications.trim().length < 5) return null;
+  if (!allMedications || typeof allMedications !== "string" || allMedications.trim().length < 5) {
+    return { status: "not_run", result: null };
+  }
 
   const prompt = `You are a senior clinical pharmacologist assisting Nigerian ward nurses. Analyse drug safety for this patient.
 
@@ -37,9 +39,11 @@ OUTPUT valid JSON only, no markdown, no thinking blocks:
 
   try {
     const text = await gemini(prompt, { temperature: 0.1, maxOutputTokens: 800 });
-    return extractJson(text);
-  } catch {
-    return null;
+    return { status: "done", result: extractJson(text) };
+  } catch (err) {
+    // A failed check must never look like "no drug flags". The plan carries drugCheck.status.
+    console.error("[Handova Planner] Drug check failed:", err.message);
+    return { status: "failed", result: null };
   }
 }
 
@@ -294,13 +298,14 @@ export default async function handler(req, res) {
 
     // STEP 1: Drug interaction check
     const allMeds = extracted.allMedications || extracted.medsAdministered || "";
-    const drugInteractionResult = await checkDrugInteractions(
+    const drugCheck = await checkDrugInteractions(
       allMeds,
       extracted.currentDiagnosis,
       extracted.initialDiagnosis
     );
+    const drugInteractionResult = drugCheck.result;
 
-    console.log(`[Handova Planner v12.5] Drug check complete — generating plan...`);
+    console.log(`[Handova Planner v12.5] Drug check ${drugCheck.status} — generating plan...`);
 
     // STEP 2: Generate main plan via Gemini (no token limits)
     const planText = await gemini(
@@ -324,6 +329,17 @@ export default async function handler(req, res) {
       );
       plan.drugSafetyFlags = flags;
     }
+
+    // The AI cannot overwrite this: it says whether the drug check actually ran.
+    plan.drugCheck = {
+      status: drugCheck.status,
+      message:
+        drugCheck.status === "failed"
+          ? "The drug check could not run. No drug flags are shown because the check failed, not because none were found. Check the medicines yourself."
+          : drugCheck.status === "not_run"
+            ? "No medicine list was found in the record, so the drug check did not run."
+            : "",
+    };
 
     if (!plan.nurseThinkingPrompt) {
       plan.nurseThinkingPrompt = "Based on what you know about this patient that the AI doesn't — what would you add or change about this plan?";
