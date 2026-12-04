@@ -13,6 +13,7 @@
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { buildSnapshot, selectLenses, buildPrompt, normalizeSpecialistResult } from "./_specialist.js";
 import { guard, patientRoute } from "./_auth.js";
+import { limitRecord } from "./_recordLimit.js";
 
 const send = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json", ...corsHeaders });
@@ -50,7 +51,7 @@ export default async function handler(req, res) {
       extracted,
       summary: body.summary,
       unreviewedResults: body.unreviewedResults,
-      filteredText: typeof body.filteredText === "string" ? body.filteredText.slice(0, 20000) : "",
+      filteredText: typeof body.filteredText === "string" ? limitRecord(body.filteredText).text : "",
     });
     if (snapshot.facts.length === 0 && snapshot.lines.length === 0) {
       return send(res, 400, { error: "The record is empty." });

@@ -9,6 +9,7 @@
 
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
+import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 
 // ─── DRUG INTERACTION CHECK ───────────────────────────────────────────────────
 async function checkDrugInteractions(allMedications, currentDiagnosis, initialDiagnosis) {
@@ -48,9 +49,9 @@ OUTPUT valid JSON only, no markdown, no thinking blocks:
 }
 
 // ─── PLAN PROMPT ──────────────────────────────────────────────────────────────
-function buildPlanPrompt(extracted, filteredText, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult) {
-  // Cap filteredText to prevent Groq TPM overflow on free tier
-  const safeFilteredText = filteredText ? filteredText.slice(0, 1200) : "Not available";
+function buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult) {
+  // The same record limit as every other AI route (api/_recordLimit.js). A cut is announced, never silent.
+  const safeFilteredText = (coverage.text ? coverage.text : "Not available") + cutNoteForPrompt(coverage);
   const safeNurseQueries = nurseQueries ? nurseQueries.slice(0, 500) : "No additional notes provided";
   const {
     name, currentDiagnosis, initialDiagnosis,
@@ -308,8 +309,9 @@ export default async function handler(req, res) {
     console.log(`[Handova Planner v12.5] Drug check ${drugCheck.status} — generating plan...`);
 
     // STEP 2: Generate main plan via Gemini (no token limits)
+    const coverage = limitRecord(filteredText);
     const planText = await gemini(
-      buildPlanPrompt(extracted, filteredText, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult),
+      buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult),
       { temperature: 0.15, maxOutputTokens: 4000 }
     );
 
@@ -329,6 +331,9 @@ export default async function handler(req, res) {
       );
       plan.drugSafetyFlags = flags;
     }
+
+    // Set here, never by the AI: how much of the record the plan was written from.
+    plan.recordCoverage = coverageForClient(coverage);
 
     // The AI cannot overwrite this: it says whether the drug check actually ran.
     plan.drugCheck = {

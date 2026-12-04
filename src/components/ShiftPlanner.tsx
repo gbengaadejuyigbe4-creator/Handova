@@ -12,6 +12,8 @@
  */
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import { loadPlannerDraft, savePlannerDraft, clearPlannerDraft, PATIENT_DATA_CLEARED_EVENT } from "../utils/storage";
+import { createDraftSaver, isPristinePlanner } from "../utils/plannerDraft";
 import {
   FileUp, Loader2, AlertCircle, Clock, ClipboardList,
   Mic, Square, Copy, Check, AlertTriangle, ChevronDown,
@@ -53,6 +55,7 @@ interface FlagsResult {
   riskSummary: string;
   aiDraft?: boolean;
   notice?: string;
+  recordCoverage?: RecordCoverage;
 }
 
 interface DrugSafetyFlag {
@@ -68,6 +71,14 @@ interface NursePriority {
   rationale: string;
 }
 
+// How much of the record an AI route read. Set by the server. When cut is true the nurse is told.
+interface RecordCoverage {
+  total: number;
+  used: number;
+  notRead: number;
+  cut: boolean;
+}
+
 interface ShiftPlan {
   summary: string;
   prognosisTrend?: "IMPROVING" | "DETERIORATING" | "STATIC" | "UNCERTAIN";
@@ -76,6 +87,7 @@ interface ShiftPlan {
   plan: PlanItem[];
   drugSafetyFlags?: DrugSafetyFlag[];
   drugCheck?: { status: "done" | "failed" | "not_run"; message: string };
+  recordCoverage?: RecordCoverage;
   escalationTriggers: string[];
   endOfShiftNote: string;
   nurseThinkingPrompt?: string;
@@ -194,6 +206,17 @@ function getNow(): string {
 }
 
 let patientCounter = 0;
+// After a draft is restored, new patients must not reuse a restored patient's number.
+function keepPatientCounterAbove(n: number) {
+  if (n > patientCounter) patientCounter = n;
+}
+function formatSavedAt(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "saved earlier";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? `saved at ${time}` : `saved ${d.toLocaleDateString()} at ${time}`;
+}
+
 function newPatient(): PatientEntry {
   return {
     id: ++patientCounter,
@@ -219,6 +242,22 @@ function newPatient(): PatientEntry {
 // ─── SUBCOMPONENTS ────────────────────────────────────────────────────────────
 
 const NEUTRAL_FLAG_STYLE = { bg: "bg-slate-50", border: "border-slate-200", icon: "text-slate-500", badge: "" };
+
+/** Shown when the AI read only part of a long record. Unknown is never the same as normal. */
+export function RecordCutNotice({ coverages }: { coverages: Array<RecordCoverage | undefined> }) {
+  const cut = coverages.filter((c): c is RecordCoverage => Boolean(c && c.cut));
+  if (cut.length === 0) return null;
+  const worst = cut.reduce((a, b) => (b.notRead > a.notRead ? b : a));
+  return (
+    <div role="alert" className="rounded-xl border border-orange-300 bg-orange-50 px-4 py-3">
+      <p className="text-xs font-bold text-orange-800">Part of this record was not read</p>
+      <p className="text-xs text-orange-900 mt-0.5">
+        The AI read {worst.used.toLocaleString()} of {worst.total.toLocaleString()} characters. The last {worst.notRead.toLocaleString()} were left
+        out, so anything missing here is unknown, not normal. Check the full record yourself.
+      </p>
+    </div>
+  );
+}
 
 export function PredictiveFlagsPanel({ flags }: { flags: FlagsResult }) {
   const [expanded, setExpanded] = useState(true);
@@ -383,15 +422,26 @@ interface ShiftPlannerProps {
 }
 
 export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
-  const [shiftStart, setShiftStart] = useState(settings.shiftStartTime || "");
-  const [shiftEnd, setShiftEnd] = useState(settings.shiftEndTime || "");
-  const [nurseCount, setNurseCount] = useState("");
-  const [totalPatients, setTotalPatients] = useState("");
+  // A saved planner from earlier on this device (a tab switch or a refresh). Read once.
+  const [restored] = useState(() => {
+    const d = loadPlannerDraft();
+    if (d) keepPatientCounterAbove(d.maxPatientId);
+    return d;
+  });
+  const [restoredAt, setRestoredAt] = useState<string | null>(restored ? restored.savedAt : null);
+  const [confirmFresh, setConfirmFresh] = useState(false);
+
+  const [shiftStart, setShiftStart] = useState(restored?.shiftStart || settings.shiftStartTime || "");
+  const [shiftEnd, setShiftEnd] = useState(restored?.shiftEnd || settings.shiftEndTime || "");
+  const [nurseCount, setNurseCount] = useState(restored?.nurseCount || "");
+  const [totalPatients, setTotalPatients] = useState(restored?.totalPatients || "");
   const [currentTime, setCurrentTime] = useState(getNow());
 
-  const [patients, setPatients] = useState<PatientEntry[]>([newPatient()]);
+  const [patients, setPatients] = useState<PatientEntry[]>(() =>
+    restored ? restored.patients.map((p) => ({ ...newPatient(), ...p })) : [newPatient()],
+  );
 
-  const [handoverBrief, setHandoverBrief] = useState<HandoverBrief | null>(null);
+  const [handoverBrief, setHandoverBrief] = useState<HandoverBrief | null>(restored?.handoverBrief ?? null);
   const [isGeneratingBrief, setIsGeneratingBrief] = useState(false);
   const [briefError, setBriefError] = useState("");
   const [briefCopied, setBriefCopied] = useState(false);
@@ -407,6 +457,42 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     if (settings.shiftStartTime && !shiftStart) setShiftStart(settings.shiftStartTime);
     if (settings.shiftEndTime && !shiftEnd) setShiftEnd(settings.shiftEndTime);
   }, [settings]);
+
+  // Keep the planner on this device. The saver writes after a short pause while typing, and at once
+  // when the planner closes or the page is hidden, so the last change is never lost.
+  const saverRef = useRef<ReturnType<typeof createDraftSaver> | null>(null);
+  if (!saverRef.current) {
+    saverRef.current = createDraftSaver({ save: savePlannerDraft, clear: clearPlannerDraft });
+  }
+  useEffect(() => {
+    saverRef.current!.schedule({ shiftStart, shiftEnd, nurseCount, totalPatients, patients, handoverBrief });
+  }, [shiftStart, shiftEnd, nurseCount, totalPatients, patients, handoverBrief]);
+  useEffect(() => {
+    const saver = saverRef.current!;
+    const onHide = () => { if (document.visibilityState === "hidden") saver.flush(); };
+    const onWiped = () => saver.suppress();
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", saver.flush);
+    window.addEventListener(PATIENT_DATA_CLEARED_EVENT, onWiped);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", saver.flush);
+      window.removeEventListener(PATIENT_DATA_CLEARED_EVENT, onWiped);
+      saver.flush(); // the planner is closing (tab switch): save the newest state now
+    };
+  }, []);
+
+  const startFresh = () => {
+    setPatients([newPatient()]);
+    setShiftStart(settings.shiftStartTime || "");
+    setShiftEnd(settings.shiftEndTime || "");
+    setNurseCount("");
+    setTotalPatients("");
+    setHandoverBrief(null);
+    setRestoredAt(null);
+    setConfirmFresh(false);
+    clearPlannerDraft();
+  };
 
   const updatePatient = useCallback((id: number, updates: Partial<PatientEntry>) => {
     setPatients(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
@@ -568,6 +654,8 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
         nursePriorities: data.nursePriorities || patient.plan.nursePriorities,
         plan: data.revisedPlan || patient.plan.plan,
         drugSafetyFlags: patient.plan.drugSafetyFlags,
+        drugCheck: patient.plan.drugCheck,
+        recordCoverage: data.recordCoverage || patient.plan.recordCoverage,
         escalationTriggers: data.updatedEscalationTriggers || patient.plan.escalationTriggers,
         endOfShiftNote: data.endOfShiftNote || patient.plan.endOfShiftNote,
         nurseThinkingPrompt: data.nurseThinkingPrompt || patient.plan.nurseThinkingPrompt,
@@ -669,6 +757,23 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           Upload each patient's HMS PDF to get risk flags, a nursing care plan and a handover brief for the ward. All are AI drafts for you to check.
         </p>
       </div>
+
+      {/* Restored from this device after a tab switch or a refresh */}
+      {restoredAt && !isPristinePlanner({ shiftStart, shiftEnd, nurseCount, totalPatients, patients, handoverBrief }) && (
+        <div role="status" className="rounded-xl border border-teal-300 bg-teal-50 px-4 py-3 flex flex-wrap items-center gap-3">
+          <p className="text-xs text-teal-900 flex-1 min-w-[12rem]">
+            Your planner was restored from this device ({formatSavedAt(restoredAt)}). Check that these are still your current patients.
+          </p>
+          {confirmFresh ? (
+            <span className="flex items-center gap-2">
+              <button type="button" onClick={startFresh} className="text-xs font-bold text-red-700 underline">Yes, clear everything</button>
+              <button type="button" onClick={() => setConfirmFresh(false)} className="text-xs font-bold text-slate-700 underline">Keep it</button>
+            </span>
+          ) : (
+            <button type="button" onClick={() => setConfirmFresh(true)} className="text-xs font-bold text-teal-800 underline">Start fresh</button>
+          )}
+        </div>
+      )}
 
       {/* First-time explainer: shown until a care plan exists */}
       {patientsWithPlans.length === 0 && (
@@ -1058,7 +1163,10 @@ function PatientCard({
             </div>
           )}
 
-          {/* Flags loading */}
+          {/* The AI read only part of a long record */}
+      <RecordCutNotice coverages={[patient.plan?.recordCoverage, patient.flags?.recordCoverage]} />
+
+      {/* Flags loading */}
           {patient.isGeneratingFlags && (
             <div className="flex items-center gap-2.5 rounded-xl border border-red-100 bg-red-50 px-3 py-2.5">
               <Loader2 size={13} className="text-red-500 animate-spin" />

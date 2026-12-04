@@ -8,8 +8,9 @@
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { normalizeFlagsResult } from "./_flagSafety.js";
 import { guard, patientRoute } from "./_auth.js";
+import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 
-function buildFlagsPrompt(extracted, filteredText) {
+function buildFlagsPrompt(extracted, coverage) {
   const { name, currentDiagnosis, initialDiagnosis, doctorsPlan, medsAdministered, vitals, unreviewedResults, flags, summary } = extracted;
 
   return `You are a senior Nigerian ward nurse with 15 years of clinical experience. Generate predictive clinical flags for the patient below — specific warnings about what could go wrong this shift, what to watch for, and what to do.
@@ -26,7 +27,7 @@ Active Medications: ${medsAdministered || "Not recorded"}
 Latest Vitals: BP: ${vitals?.bp || "—"} | Pulse: ${vitals?.pulse || "—"} | Temp: ${vitals?.temp || "—"} | SpO2: ${vitals?.spo2 || "—"} | RBS: ${vitals?.rbs || "—"}
 Unreviewed Results: ${unreviewedResults?.length > 0 ? unreviewedResults.join("\n") : "None"}
 Clinical Flags: ${flags?.length > 0 ? flags.join("\n") : "None"}
-Full HMS Clinical Text: ${(filteredText || "Not available").slice(0, 2000)}
+Full HMS Clinical Text: ${coverage.text || "Not available"}${cutNoteForPrompt(coverage)}
 
 SEVERITY LEVELS:
 - CRITICAL — immediate danger, life-threatening if missed
@@ -99,14 +100,15 @@ export default async function handler(req, res) {
 
   try {
     console.log(`[Handova Flags] Generating for IP: ${ip}`);
-    const text = await gemini(buildFlagsPrompt(extracted, filteredText), { temperature: 0.1, maxOutputTokens: 2000 });
+    const coverage = limitRecord(filteredText);
+    const text = await gemini(buildFlagsPrompt(extracted, coverage), { temperature: 0.1, maxOutputTokens: 2000 });
     const parsed = extractJson(text);
     // Validate the shape, label as an AI draft, and flag figures not found in the record.
     const recordText = `${JSON.stringify(extracted)}\n${filteredText || ""}`;
     const result = normalizeFlagsResult(parsed, recordText);
     console.log(`[Handova Flags] Generated ${result?.flags?.length || 0} flags for IP: ${ip}`);
     res.writeHead(200, { "Content-Type": "application/json", ...corsHeaders });
-    res.end(JSON.stringify(result));
+    res.end(JSON.stringify({ ...result, recordCoverage: coverageForClient(coverage) }));
   } catch (err) {
     console.error("[Handova Flags] Error:", err.message);
     res.writeHead(500, { "Content-Type": "application/json", ...corsHeaders });

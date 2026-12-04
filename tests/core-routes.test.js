@@ -133,13 +133,6 @@ describe("generate-questions", () => {
     const res = await run(generateQuestions, { extracted: EXTRACTED, filteredText: "record" });
     expect(res.statusCode).toBe(500);
   });
-
-  it("sends the AI only the first 2,000 characters of the record", async () => {
-    const { calls } = mockGroq({}, ok("[]"));
-    await run(generateQuestions, { extracted: EXTRACTED, filteredText: "z".repeat(5000) });
-    const sent = calls[0].messages[0].content;
-    expect(sent.match(/z/g).length).toBe(2000);
-  });
 });
 
 describe("plan-shift", () => {

@@ -7,8 +7,9 @@
 
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
+import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 
-function buildQuestionPrompt(extracted, filteredText) {
+function buildQuestionPrompt(extracted, coverage) {
   const {
     name, currentDiagnosis, initialDiagnosis,
     doctorsPlan, medsAdministered, vitals,
@@ -27,7 +28,7 @@ Active Medications: ${medsAdministered || "Not recorded"}
 Latest Vitals: BP: ${vitals?.bp || "—"} | Pulse: ${vitals?.pulse || "—"} | Temp: ${vitals?.temp || "—"} | SpO2: ${vitals?.spo2 || "—"} | RBS: ${vitals?.rbs || "—"}
 Unreviewed Lab Results: ${unreviewedResults?.length > 0 ? unreviewedResults.join("\n") : "None flagged"}
 Clinical Flags: ${flags?.length > 0 ? flags.join("\n") : "None flagged"}
-Full HMS Clinical Text: ${(filteredText || "Not available").slice(0, 2000)}
+Full HMS Clinical Text: ${coverage.text || "Not available"}${cutNoteForPrompt(coverage)}
 
 RULES:
 - Each question must be directly answerable by a nurse who was at the bedside
@@ -83,7 +84,8 @@ export default async function handler(req, res) {
 
   try {
     console.log(`[Handova Questions] Generating for IP: ${ip}`);
-    const text = await gemini(buildQuestionPrompt(extracted, filteredText), { temperature: 0.1, maxOutputTokens: 1000 });
+    const coverage = limitRecord(filteredText);
+    const text = await gemini(buildQuestionPrompt(extracted, coverage), { temperature: 0.1, maxOutputTokens: 1000 });
 
     let questions;
     try {
@@ -102,7 +104,7 @@ export default async function handler(req, res) {
 
     console.log(`[Handova Questions] Generated ${final.length} questions for IP: ${ip}`);
     res.writeHead(200, { "Content-Type": "application/json", ...corsHeaders });
-    res.end(JSON.stringify({ questions: final }));
+    res.end(JSON.stringify({ questions: final, recordCoverage: coverageForClient(coverage) }));
 
   } catch (err) {
     console.error("[Handova Questions] Error:", err.message);

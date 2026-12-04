@@ -7,8 +7,9 @@
 
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
+import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 
-function buildUpdatePrompt(extracted, filteredText, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime) {
+function buildUpdatePrompt(extracted, coverage, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime) {
   const { name, currentDiagnosis, initialDiagnosis, doctorsPlan, allMedications, medsAdministered, vitals, summary, prognosisTrend, clinicalTimeline, surgeryName } = extracted;
 
   const allUpdates = [...(updateHistory || []), newUpdate];
@@ -36,7 +37,7 @@ MEDICATIONS: ${allMedications || medsAdministered || "Not recorded"}
 BASELINE VITALS: BP: ${vitals?.bp || "—"} | Pulse: ${vitals?.pulse || "—"} | Temp: ${vitals?.temp || "—"} | SpO2: ${vitals?.spo2 || "—"}
 DOCTOR'S PLAN: ${doctorsPlan || "Not recorded"}
 ORIGINAL PLAN: ${originalPlanSummary}
-EMR CONTEXT: ${(filteredText || "Not available").slice(0, 1000)}
+EMR CONTEXT: ${coverage.text || "Not available"}${cutNoteForPrompt(coverage)}
 
 SHIFT UPDATE TRAJECTORY:
 ${trajectoryText}
@@ -124,13 +125,16 @@ export default async function handler(req, res) {
 
   try {
     console.log(`[Handova ShiftUpdate] Processing for IP: ${ip}`);
+    const coverage = limitRecord(filteredText);
     const text = await gemini(
-      buildUpdatePrompt(extracted, filteredText, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime),
+      buildUpdatePrompt(extracted, coverage, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime),
       { temperature: 0.15, maxOutputTokens: 3000 }
     );
     const result = extractJson(text);
     console.log(`[Handova ShiftUpdate] Complete — trajectory: ${result?.delta?.trajectory}, escalate: ${result?.escalate}`);
     res.writeHead(200, { "Content-Type": "application/json", ...corsHeaders });
+    // Set here, never by the AI: how much of the record this revision was written from.
+    if (result && typeof result === "object" && !Array.isArray(result)) result.recordCoverage = coverageForClient(coverage);
     res.end(JSON.stringify(result));
   } catch (err) {
     console.error("[Handova ShiftUpdate] Error:", err.message);
