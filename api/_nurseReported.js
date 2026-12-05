@@ -9,6 +9,8 @@
  *  - Nothing is cut silently: an entry that is too long or malformed is dropped and counted.
  */
 
+/** The nurse's own typed notes. The screen stops her at this length, and the server refuses more rather than cut it. */
+export const MAX_NOTES_CHARS = 2000;
 export const MAX_ENTRIES = 12;
 export const MAX_QUESTION_CHARS = 300;
 export const MAX_ANSWER_CHARS = 1000;

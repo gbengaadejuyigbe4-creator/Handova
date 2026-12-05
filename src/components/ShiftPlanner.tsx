@@ -15,8 +15,9 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { loadPlannerDraft, savePlannerDraft, clearPlannerDraft, PATIENT_DATA_CLEARED_EVENT } from "../utils/storage";
 import { createDraftSaver, isPristinePlanner } from "../utils/plannerDraft";
 import AssessmentCards from "./AssessmentCards";
+import { carryOverTicks } from "../utils/planTicks";
 import {
-  type AssessmentState, canGeneratePlan, failLoading, startAsking, startLoading, toPlanPayload,
+  type AssessmentState, canGeneratePlan, failLoading, startAsking, startLoading, toPlanPayload, MAX_NOTES_CHARS,
 } from "../utils/assessment";
 import {
   FileUp, Loader2, AlertCircle, Clock, ClipboardList,
@@ -92,6 +93,8 @@ interface ShiftPlan {
   drugSafetyFlags?: DrugSafetyFlag[];
   drugCheck?: { status: "done" | "failed" | "not_run"; message: string };
   recordCoverage?: RecordCoverage;
+  // Interventions she ticked as done that are no longer in the plan after it was rewritten. Never erased.
+  completedEarlier?: Array<{ time: string; intervention: string }>;
   // What the nurse reported in the assessment cards. Set by the server, never by the AI.
   nurseReported?: { answered: Array<{ time: string; question: string; answer: string }>; skipped: Array<{ question: string }>; dropped?: number };
   escalationTriggers: string[];
@@ -601,7 +604,8 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     const patient = patients.find(p => p.id === patientId);
     if (!patient?.extracted) return;
 
-    updatePatient(patientId, { isGeneratingPlan: true, planError: "", plan: null, checkedItems: new Set() });
+    // The old plan and its ticks stay in `patient` (this call's copy) until the new plan is ready, so a failure loses nothing.
+    updatePatient(patientId, { isGeneratingPlan: true, planError: "", plan: null });
 
     try {
       const response = await apiFetch("/api/plan-shift", {
@@ -625,8 +629,10 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Plan generation failed.");
 
-      const plan = data as ShiftPlan;
-      updatePatient(patientId, { plan });
+      // Keep what she already ticked: matched items stay ticked, the rest move to "Done earlier".
+      const carried = carryOverTicks(patient.plan, patient.checkedItems, (data as ShiftPlan).plan || []);
+      const plan: ShiftPlan = { ...(data as ShiftPlan), completedEarlier: carried.completedEarlier };
+      updatePatient(patientId, { plan, checkedItems: carried.checked });
 
       // Auto-save to planner history
       savePlannerEntry({
@@ -639,7 +645,10 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
       });
 
     } catch (err) {
+      // The new plan failed: put the old plan and its ticks back.
       updatePatient(patientId, {
+        plan: patient.plan,
+        checkedItems: patient.checkedItems,
         planError: err instanceof Error ? err.message : "Plan generation failed.",
       });
     } finally {
@@ -697,10 +706,11 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
         nurseThinkingPrompt: data.nurseThinkingPrompt || patient.plan.nurseThinkingPrompt,
       };
 
+      const carried = carryOverTicks(patient.plan, patient.checkedItems, revisedPlan.plan || []);
       updatePatient(patientId, {
-        plan: revisedPlan,
+        plan: { ...revisedPlan, completedEarlier: carried.completedEarlier },
         updateHistory: [...(patient.updateHistory || []), newUpdate],
-        checkedItems: new Set(),
+        checkedItems: carried.checked,
       });
 
       // If escalation needed, flag it prominently
@@ -1267,8 +1277,13 @@ function PatientCard({
                 onChange={e => onUpdate(patient.id, { nurseQueries: e.target.value })}
                 placeholder="Current IV line status, new complaints, verbal doctor instructions, anything not in the HMS…"
                 rows={3}
+                maxLength={MAX_NOTES_CHARS}
                 className="input-field resize-none"
               />
+              <p className={`text-[11px] ${patient.nurseQueries.length > MAX_NOTES_CHARS ? "text-red-600 font-semibold" : "text-slate-500"}`} aria-live="polite">
+                {patient.nurseQueries.length}/{MAX_NOTES_CHARS} characters
+                {patient.nurseQueries.length > MAX_NOTES_CHARS && ". Too long: shorten your notes before you generate the plan."}
+              </p>
               <TranscriptNotes notes={voice.notes} onDismiss={voice.clearNotes} />
             </div>
           )}
@@ -1277,11 +1292,11 @@ function PatientCard({
           {patient.extracted && (
             <button
               onClick={() => onGeneratePlan(patient.id)}
-              disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment)}
+              disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment) || patient.nurseQueries.length > MAX_NOTES_CHARS}
               className={`w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl font-bold text-sm transition-all ${
                 patient.isGeneratingPlan
                   ? "bg-indigo-100 text-indigo-400 cursor-not-allowed"
-                  : !canGeneratePlan(patient.assessment)
+                  : !canGeneratePlan(patient.assessment) || patient.nurseQueries.length > MAX_NOTES_CHARS
                   ? "bg-slate-200 text-slate-500 cursor-not-allowed"
                   : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-200"
               }`}
@@ -1352,9 +1367,11 @@ function PatientCard({
                       </div>
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                          <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${PRIORITY_STYLES[item.priority]}`}>
-                            {item.priority}
-                          </span>
+                          {SHOW_AI_RATINGS && (
+                            <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${PRIORITY_STYLES[item.priority]}`}>
+                              {item.priority}
+                            </span>
+                          )}
                           <span className={`flex items-center gap-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded ${CATEGORY_STYLES[item.category] || "bg-slate-100 text-slate-600"}`}>
                             {CATEGORY_ICONS[item.category]}
                             {item.category}
@@ -1372,6 +1389,18 @@ function PatientCard({
                   );
                 })}
               </div>
+
+              {/* Interventions she ticked that are no longer in the rewritten plan: never erased */}
+              {patient.plan.completedEarlier && patient.plan.completedEarlier.length > 0 && (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3 space-y-1" aria-label="Done earlier">
+                  <p className="text-xs font-bold text-teal-900">Done earlier (not in the new plan)</p>
+                  {patient.plan.completedEarlier.map((d, i) => (
+                    <p key={i} className="text-xs text-teal-950">
+                      <span className="font-semibold font-mono">{d.time}</span> {d.intervention}
+                    </p>
+                  ))}
+                </div>
+              )}
 
               {/* Prognosis Trend */}
               {patient.plan.prognosisTrend && (
@@ -1420,12 +1449,11 @@ function PatientCard({
               {patient.plan.dataPrompts && patient.plan.dataPrompts.length > 0 && (
                 <div className="rounded-xl border border-sky-200 bg-sky-50 px-4 py-3.5 space-y-2">
                   <span className="text-xs font-bold text-sky-800 ">Handova Needs a Few Things</span>
-                  <p className="text-[10px] text-sky-700">These are optional — but having them will make this plan sharper:</p>
+                  <p className="text-[10px] text-sky-700">
+                    These are optional. To use one, type your answer under Current Patient Status above, then tap Regenerate Care Plan. What you have already ticked is kept.
+                  </p>
                   {patient.plan.dataPrompts.map((dp, i) => (
                     <div key={i} className="flex gap-2 items-start">
-                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded flex-shrink-0 mt-0.5 ${
-                        dp.priority === "HIGH" ? "bg-orange-100 text-orange-700" : "bg-sky-100 text-sky-700"
-                      }`}>{dp.priority}</span>
                       <div>
                         <p className="text-xs text-sky-900 font-medium">{dp.question}</p>
                         <p className="text-[10px] text-sky-600 mt-0.5">{dp.clinicalReason}</p>
@@ -1496,6 +1524,16 @@ function PatientCard({
                   {patient.plan.escalationTriggers.map((t, i) => (
                     <p key={i} className="text-xs text-red-800 leading-relaxed">• {t}</p>
                   ))}
+                </div>
+              )}
+
+              {/* No escalation limits in the record: say so, and do not invent any */}
+              {!(patient.plan.escalationTriggers?.length > 0) && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+                  <p className="text-xs font-bold text-slate-700">Escalation limits</p>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    None found in the record. Handova does not set escalation limits. Use your ward's escalation protocol.
+                  </p>
                 </div>
               )}
 

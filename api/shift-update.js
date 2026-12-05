@@ -8,6 +8,7 @@
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
 import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
+import { filterEscalationTriggers, recordTextFor } from "./_escalation.js";
 
 function buildUpdatePrompt(extracted, coverage, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime) {
   const { name, currentDiagnosis, initialDiagnosis, doctorsPlan, allMedications, medsAdministered, vitals, summary, prognosisTrend, clinicalTimeline, surgeryName } = extracted;
@@ -51,6 +52,7 @@ INSTRUCTIONS:
 3. TRAJECTORY — where is this patient heading based on all updates?
 4. ESCALATE — if any update suggests the patient needs immediate doctor review, flag it
 5. REVISE — generate updated plan from now to end of shift
+6. ESCALATION TRIGGERS — list only findings that the record itself says to report, and copy the exact words from the record into "source". Never write your own limits, ranges or numbers. Leave the list empty if the record gives none.
 
 OUTPUT valid JSON only, no markdown:
 {
@@ -79,7 +81,7 @@ OUTPUT valid JSON only, no markdown:
       "rationale": "clinical reasoning"
     }
   ],
-  "updatedEscalationTriggers": ["updated list of specific findings that warrant doctor call"],
+  "updatedEscalationTriggers": [{ "text": "what the record says to report", "source": "the exact words copied from the record" }],
   "endOfShiftNote": "updated 3-4 sentence handover note",
   "nurseThinkingPrompt": "Based on what you observed that the AI cannot know — what else should be on this revised plan?"
 }`;
@@ -133,6 +135,12 @@ export default async function handler(req, res) {
     const result = extractJson(text);
     console.log(`[Handova ShiftUpdate] Complete — trajectory: ${result?.delta?.trajectory}, escalate: ${result?.escalate}`);
     res.writeHead(200, { "Content-Type": "application/json", ...corsHeaders });
+    // Escalation triggers: kept only when they quote the record. If none do, the plan keeps its earlier ones.
+    if (result && typeof result === "object" && !Array.isArray(result)) {
+      const { kept } = filterEscalationTriggers(result.updatedEscalationTriggers, recordTextFor(extracted, coverage.text));
+      if (kept.length > 0) result.updatedEscalationTriggers = kept;
+      else delete result.updatedEscalationTriggers;
+    }
     // Set here, never by the AI: how much of the record this revision was written from.
     if (result && typeof result === "object" && !Array.isArray(result)) result.recordCoverage = coverageForClient(coverage);
     res.end(JSON.stringify(result));

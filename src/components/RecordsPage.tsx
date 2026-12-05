@@ -24,6 +24,7 @@ import {
 } from "../utils/storage";
 import type { HistoryEntry, PlannerHistoryEntry } from "../utils/storage";
 import { formatDate } from "../utils/reportFormatter";
+import { SHOW_AI_RATINGS } from "../utils/flagDisplay";
 
 function formatSavedAt(iso: string): string {
   try {
@@ -148,7 +149,7 @@ function PlannerModal({ entry, onClose }: { entry: PlannerHistoryEntry; onClose:
       "",
       `CARE PLAN:`,
       ...entry.plan.plan.map(i =>
-        `${i.time} [${i.priority}] ${i.category}\n  → ${i.intervention}\n  Rationale: ${i.rationale}`
+        `${i.time}${SHOW_AI_RATINGS ? ` [${i.priority}]` : ""} ${i.category}\n  → ${i.intervention}\n  Rationale: ${i.rationale}`
       ),
       "",
       `ESCALATION TRIGGERS:`,
@@ -230,9 +231,11 @@ function PlannerModal({ entry, onClose }: { entry: PlannerHistoryEntry; onClose:
                 </div>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-1.5 mb-1 flex-wrap">
-                    <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${PRIORITY_COLOURS[item.priority] || "text-slate-500 bg-slate-50 border-slate-200"}`}>
-                      {item.priority}
-                    </span>
+                    {SHOW_AI_RATINGS && (
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${PRIORITY_COLOURS[item.priority] || "text-slate-500 bg-slate-50 border-slate-200"}`}>
+                        {item.priority}
+                      </span>
+                    )}
                     <span className="flex items-center gap-0.5 text-[9px] font-semibold text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded ">
                       {CATEGORY_ICONS[item.category]}
                       {item.category}

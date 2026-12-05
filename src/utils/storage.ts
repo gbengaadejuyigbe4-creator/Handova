@@ -5,11 +5,13 @@
  * - Draft: auto-saved shift in progress
  * - Report history: completed shift reports (max 20)
  * - Planner history: completed shift care plans (max 20)
+ * - Planner draft: the planner's patients, kept across tab switches and refreshes
  * - Custom wards
  *
  * Author: Gbenga Adejuyigbe, RN, BNSc
  */
 
+import { serializePlannerDraft, restorePlannerDraft, type PlannerDraftState, type RestoredPlannerDraft } from "./plannerDraft";
 import type { ShiftHeader, Patient } from "../types";
 
 const KEYS = {
@@ -17,6 +19,7 @@ const KEYS = {
   HISTORY: "handova_history",
   PLANNER_HISTORY: "handova_planner_history",
   CUSTOM_WARDS: "handova_custom_wards",
+  PLANNER_DRAFT: "handova_planner_draft",
 } as const;
 
 const MAX_HISTORY = 20;
@@ -230,7 +233,39 @@ export function deleteCustomWard(ward: string): boolean {
  * theme and the list of ward names are kept: they hold no patient information.
  */
 export function clearPatientData() {
-  for (const key of [KEYS.DRAFT, KEYS.HISTORY, KEYS.PLANNER_HISTORY]) {
+  for (const key of [KEYS.DRAFT, KEYS.HISTORY, KEYS.PLANNER_HISTORY, KEYS.PLANNER_DRAFT]) {
     try { localStorage.removeItem(key); } catch {}
   }
+  // Tells a planner that is still open to stop saving, so it cannot write the wiped data back.
+  try {
+    if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+      window.dispatchEvent(new Event(PATIENT_DATA_CLEARED_EVENT));
+    }
+  } catch {}
+}
+
+export const PATIENT_DATA_CLEARED_EVENT = "handova:patient-data-cleared";
+
+// ─── PLANNER DRAFT ───────────────────────────────────────────────────────────
+// The shift planner's patients, kept so a tab switch or a refresh does not lose them.
+
+export function savePlannerDraft(state: PlannerDraftState): boolean {
+  try {
+    return writeItem(KEYS.PLANNER_DRAFT, serializePlannerDraft(state));
+  } catch {
+    setStorageFailing(true);
+    return false;
+  }
+}
+
+export function loadPlannerDraft(): RestoredPlannerDraft | null {
+  try {
+    return restorePlannerDraft(localStorage.getItem(KEYS.PLANNER_DRAFT));
+  } catch {
+    return null;
+  }
+}
+
+export function clearPlannerDraft(): void {
+  try { localStorage.removeItem(KEYS.PLANNER_DRAFT); } catch {}
 }

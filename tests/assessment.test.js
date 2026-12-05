@@ -492,7 +492,7 @@ describe("in the planner", () => {
   it("is wired: cards start with every way of loading a record, feed the plan, and reset with the patient", () => {
     expect(src).toContain("loadAssessment(patientId, extracted);");
     expect(src).toContain("nurseReported: toPlanPayload(patient.assessment),");
-    expect(src).toContain("disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment)}");
+    expect(src).toContain("disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment) || patient.nurseQueries.length > MAX_NOTES_CHARS}");
     expect(src).toContain('p.assessment?.status === "loading"');
     expect(src).toContain("assessment: undefined, fileName");
     expect(src).toContain("plan: null, flags: null, assessment: undefined,\n      checkedItems: new Set(), continuityNote: null,");

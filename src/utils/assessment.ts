@@ -39,6 +39,8 @@ export interface AssessmentState {
 }
 
 export const MAX_ANSWER_CHARS = 1000;
+/** The nurse's own typed notes beside the plan. Must equal MAX_NOTES_CHARS in api/_nurseReported.js. */
+export const MAX_NOTES_CHARS = 2000;
 
 const clock = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 

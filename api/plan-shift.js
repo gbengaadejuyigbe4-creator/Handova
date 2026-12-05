@@ -10,7 +10,8 @@
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
 import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
-import { normalizeNurseReported, nurseReportedForPrompt } from "./_nurseReported.js";
+import { normalizeNurseReported, nurseReportedForPrompt, MAX_NOTES_CHARS } from "./_nurseReported.js";
+import { filterEscalationTriggers, recordTextFor } from "./_escalation.js";
 
 // ─── DRUG INTERACTION CHECK ───────────────────────────────────────────────────
 async function checkDrugInteractions(allMedications, currentDiagnosis, initialDiagnosis) {
@@ -53,7 +54,8 @@ OUTPUT valid JSON only, no markdown, no thinking blocks:
 function buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult, nurseReported) {
   // The same record limit as every other AI route (api/_recordLimit.js). A cut is announced, never silent.
   const safeFilteredText = (coverage.text ? coverage.text : "Not available") + cutNoteForPrompt(coverage);
-  const safeNurseQueries = nurseQueries ? nurseQueries.slice(0, 500) : "No additional notes provided";
+  // The notes are refused when too long (see the handler), never cut here.
+  const safeNurseQueries = nurseQueries ? nurseQueries : "No additional notes provided";
   const {
     name, currentDiagnosis, initialDiagnosis,
     doctorsPlan, allMedications, medsAdministered, vitals,
@@ -178,18 +180,18 @@ Generate the complete shift care plan with:
 
 2. NURSING PRIORITIES — ranked list of the top 5 nursing priorities for this shift, based on diagnosis, prognosis trend, drug safety flags, and clinical state. Each priority should have a brief clinical rationale.
 
-3. ESCALATION TRIGGERS — specific clinical findings that warrant immediate doctor notification for THIS patient.
+3. ESCALATION TRIGGERS — ONLY findings that the record itself says to report or escalate (for example a doctor's order). For each one, copy the exact words from the record into "source". Do NOT write your own limits, ranges, numbers or rules. If the record gives none, return an empty list.
 
 4. DRUG SAFETY FLAGS — include any significant drug interactions or contraindications from the analysis above. Mark each clearly as AI-generated.
 
 5. END-OF-SHIFT NOTE — 3-4 sentence handover note summarising what was done and what the oncoming nurse must prioritise.
 
-PRIORITY LEVELS:
-- URGENT — within 30 minutes
-- HIGH — within the hour
-- ROUTINE — scheduled
-- WATCH — monitor closely, escalate if changes
-- PRN — as needed
+PRIORITY LEVELS (used only to order the list, never shown to the nurse; do not say or imply how many minutes any level means):
+- URGENT
+- HIGH
+- ROUTINE
+- WATCH
+- PRN
 
 CATEGORIES: MEDICATION | MONITORING | ASSESSMENT | INVESTIGATION | COMFORT | COMMUNICATION | EDUCATION
 
@@ -231,7 +233,7 @@ After your thinking block, output valid JSON only, no markdown:
     }
   ],
   "escalationTriggers": [
-    "BP drops below 90/60 mmHg or rises above 180/110 mmHg"
+    { "text": "what the record says to report", "source": "the exact words copied from the record" }
   ],
   "endOfShiftNote": "3-4 sentence handover note.",
   "nurseThinkingPrompt": "Based on what you know about this patient that the AI doesn't — what would you add or change about this plan?",
@@ -291,6 +293,13 @@ export default async function handler(req, res) {
   // What the nurse answered in the assessment cards, checked here. Skipped questions stay "unknown".
   const nurseReported = normalizeNurseReported(body.nurseReported);
 
+  // Her own notes are never cut silently: too long is refused, and the screen stops her before this.
+  if (typeof nurseQueries === "string" && nurseQueries.length > MAX_NOTES_CHARS) {
+    res.writeHead(400, { "Content-Type": "application/json", ...corsHeaders });
+    res.end(JSON.stringify({ error: `Your notes are longer than ${MAX_NOTES_CHARS} characters. Shorten them and try again.` }));
+    return;
+  }
+
   if (!extracted) {
     res.writeHead(400, { "Content-Type": "application/json", ...corsHeaders });
     res.end(JSON.stringify({ error: "Missing patient clinical data." }));
@@ -334,6 +343,9 @@ export default async function handler(req, res) {
       );
       plan.drugSafetyFlags = flags;
     }
+
+    // Escalation triggers: kept only when they quote the record. The AI's own limits are dropped, not shown.
+    plan.escalationTriggers = filterEscalationTriggers(plan.escalationTriggers, recordTextFor(extracted, coverage.text)).kept;
 
     // Set here, never by the AI: what the nurse reported and what she skipped.
     plan.nurseReported = nurseReported;
