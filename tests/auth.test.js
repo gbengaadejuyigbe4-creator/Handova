@@ -332,7 +332,7 @@ describe("guard() as the routes use it", () => {
 // ---------------------------------------------------------------------------------------
 // Every route must be behind the guard, and the guard must come first.
 // ---------------------------------------------------------------------------------------
-const ROUTES = ["extract-emr", "generate", "generate-questions", "handover-brief", "plan-shift", "predict-flags", "shift-update", "specialist", "transcribe"];
+const ROUTES = ["assessment-questions", "extract-emr", "generate", "generate-questions", "handover-brief", "plan-shift", "predict-flags", "shift-update", "specialist", "transcribe"];
 
 describe("every route is behind the guard", () => {
   it.each(ROUTES)("%s: guarded, for patient roles, after the method check and before any work", (name) => {

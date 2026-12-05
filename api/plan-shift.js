@@ -10,6 +10,7 @@
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
 import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
+import { normalizeNurseReported, nurseReportedForPrompt } from "./_nurseReported.js";
 
 // ─── DRUG INTERACTION CHECK ───────────────────────────────────────────────────
 async function checkDrugInteractions(allMedications, currentDiagnosis, initialDiagnosis) {
@@ -49,7 +50,7 @@ OUTPUT valid JSON only, no markdown, no thinking blocks:
 }
 
 // ─── PLAN PROMPT ──────────────────────────────────────────────────────────────
-function buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult) {
+function buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult, nurseReported) {
   // The same record limit as every other AI route (api/_recordLimit.js). A cut is announced, never silent.
   const safeFilteredText = (coverage.text ? coverage.text : "Not available") + cutNoteForPrompt(coverage);
   const safeNurseQueries = nurseQueries ? nurseQueries.slice(0, 500) : "No additional notes provided";
@@ -151,7 +152,7 @@ ${drugSafetyBlock}
 ---
 NURSE'S CURRENT STATUS NOTES:
 ${safeNurseQueries}
-
+${nurseReportedForPrompt(nurseReported)}
 ---
 FULL EMR CONTEXT:
 ${safeFilteredText}
@@ -287,6 +288,8 @@ export default async function handler(req, res) {
   }
 
   const { extracted, filteredText, shiftStart, shiftEnd, currentTime, nurseQueries } = body;
+  // What the nurse answered in the assessment cards, checked here. Skipped questions stay "unknown".
+  const nurseReported = normalizeNurseReported(body.nurseReported);
 
   if (!extracted) {
     res.writeHead(400, { "Content-Type": "application/json", ...corsHeaders });
@@ -311,7 +314,7 @@ export default async function handler(req, res) {
     // STEP 2: Generate main plan via Gemini (no token limits)
     const coverage = limitRecord(filteredText);
     const planText = await gemini(
-      buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult),
+      buildPlanPrompt(extracted, coverage, shiftStart, shiftEnd, currentTime, nurseQueries, drugInteractionResult, nurseReported),
       { temperature: 0.15, maxOutputTokens: 4000 }
     );
 
@@ -331,6 +334,9 @@ export default async function handler(req, res) {
       );
       plan.drugSafetyFlags = flags;
     }
+
+    // Set here, never by the AI: what the nurse reported and what she skipped.
+    plan.nurseReported = nurseReported;
 
     // Set here, never by the AI: how much of the record the plan was written from.
     plan.recordCoverage = coverageForClient(coverage);

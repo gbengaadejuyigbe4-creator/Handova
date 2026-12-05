@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import generate from "../api/generate.js";
 import generateQuestions from "../api/generate-questions.js";
+import assessmentQuestions from "../api/assessment-questions.js";
 import planShift from "../api/plan-shift.js";
 import shiftUpdate from "../api/shift-update.js";
 import { fail, makeReq, makeRes, mockGroq, ok } from "./helpers.js";
@@ -24,6 +25,7 @@ const run = async (handler, body, opts) => {
 const ROUTES = [
   ["generate", generate, { messages: [{ role: "user", content: "x" }] }],
   ["generate-questions", generateQuestions, { extracted: EXTRACTED, filteredText: "record text" }],
+  ["assessment-questions", assessmentQuestions, { extracted: EXTRACTED, filteredText: "record text" }],
   ["plan-shift", planShift, { extracted: EXTRACTED }],
   ["shift-update", shiftUpdate, { extracted: EXTRACTED, newUpdate: { time: "10:00", text: "SpO2 92%" } }],
 ];

@@ -14,6 +14,10 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { loadPlannerDraft, savePlannerDraft, clearPlannerDraft, PATIENT_DATA_CLEARED_EVENT } from "../utils/storage";
 import { createDraftSaver, isPristinePlanner } from "../utils/plannerDraft";
+import AssessmentCards from "./AssessmentCards";
+import {
+  type AssessmentState, canGeneratePlan, failLoading, startAsking, startLoading, toPlanPayload,
+} from "../utils/assessment";
 import {
   FileUp, Loader2, AlertCircle, Clock, ClipboardList,
   Mic, Square, Copy, Check, AlertTriangle, ChevronDown,
@@ -88,6 +92,8 @@ interface ShiftPlan {
   drugSafetyFlags?: DrugSafetyFlag[];
   drugCheck?: { status: "done" | "failed" | "not_run"; message: string };
   recordCoverage?: RecordCoverage;
+  // What the nurse reported in the assessment cards. Set by the server, never by the AI.
+  nurseReported?: { answered: Array<{ time: string; question: string; answer: string }>; skipped: Array<{ question: string }>; dropped?: number };
   escalationTriggers: string[];
   endOfShiftNote: string;
   nurseThinkingPrompt?: string;
@@ -139,6 +145,8 @@ interface PatientEntry {
   expanded: boolean;
   continuityNote: string | null;
   updateHistory: ShiftUpdate[];
+  // The assessment cards, asked before the plan. Undefined until a record is loaded.
+  assessment?: AssessmentState;
 }
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
@@ -520,7 +528,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     updatePatient(patientId, {
       extractError: "", fileName: file.name,
       isExtracting: true, extracted: null,
-      plan: null, flags: null,
+      plan: null, flags: null, assessment: undefined,
       checkedItems: new Set(), continuityNote: null,
     });
 
@@ -542,7 +550,32 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     }
   }, [updatePatient, checkContinuity]);
 
+  // Asks the AI for patient-specific assessment questions. They are asked one card at a time, before the plan.
+  const loadAssessment = useCallback(async (patientId: number, extracted: any) => {
+    updatePatient(patientId, { assessment: startLoading() });
+    // Only apply the result if this patient is still waiting for it (not removed or replaced meanwhile).
+    const settle = (next: AssessmentState) =>
+      setPatients(prev => prev.map(p => (p.id === patientId && p.assessment?.status === "loading" ? { ...p, assessment: next } : p)));
+    try {
+      const response = await apiFetch("/api/assessment-questions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          extracted: extracted.extracted,
+          filteredText: extracted.emrClinicalText || extracted.filteredText || "",
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Assessment questions failed.");
+      settle(startAsking(Array.isArray(data.questions) ? data.questions : []));
+    } catch (err) {
+      settle(failLoading(err instanceof Error ? err.message : "Assessment questions failed."));
+    }
+  }, [updatePatient]);
+
   const generateFlags = useCallback(async (patientId: number, extracted: any) => {
+    // Every way of loading a record (PDF, file, typed text) ends here, so the cards start here too.
+    loadAssessment(patientId, extracted);
     updatePatient(patientId, { isGeneratingFlags: true });
     try {
       const response = await apiFetch("/api/predict-flags", {
@@ -562,7 +595,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     } finally {
       updatePatient(patientId, { isGeneratingFlags: false });
     }
-  }, [updatePatient]);
+  }, [updatePatient, loadAssessment]);
 
   const generatePlan = useCallback(async (patientId: number) => {
     const patient = patients.find(p => p.id === patientId);
@@ -585,6 +618,8 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           filteredText: patient.extracted.emrClinicalText || patient.extracted.filteredText || "",
           shiftStart, shiftEnd, currentTime,
           nurseQueries: patient.nurseQueries,
+          // The cards: what she answered, and (separately) what she skipped. Skipped is never an answer.
+          nurseReported: toPlanPayload(patient.assessment),
         }),
       });
       const data = await response.json();
@@ -655,6 +690,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
         plan: data.revisedPlan || patient.plan.plan,
         drugSafetyFlags: patient.plan.drugSafetyFlags,
         drugCheck: patient.plan.drugCheck,
+        nurseReported: patient.plan.nurseReported,
         recordCoverage: data.recordCoverage || patient.plan.recordCoverage,
         escalationTriggers: data.updatedEscalationTriggers || patient.plan.escalationTriggers,
         endOfShiftNote: data.endOfShiftNote || patient.plan.endOfShiftNote,
@@ -840,6 +876,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           onUpdatePlan={updatePatientPlan}
           onGenerateFlags={generateFlags}
           onCheckContinuity={checkContinuity}
+          onLoadAssessment={loadAssessment}
         />
       ))}
 
@@ -919,12 +956,13 @@ interface PatientCardProps {
   onUpdatePlan: (id: number, updateText: string) => void;
   onGenerateFlags: (id: number, extracted: any) => void;
   onCheckContinuity: (id: number, patientName: string, diagnosis: string) => void;
+  onLoadAssessment: (id: number, extracted: any) => void;
 }
 
 function PatientCard({
   patient, pIndex, shiftStart, currentTime,
   fileRefs, onUpdate, onProcessFile, onGeneratePlan, onUpdatePlan,
-  onGenerateFlags, onCheckContinuity,
+  onGenerateFlags, onCheckContinuity, onLoadAssessment,
 }: PatientCardProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [noteCopied, setNoteCopied] = useState(false);
@@ -1156,7 +1194,7 @@ function PatientCard({
                 {diagnosis && <p className="text-[11px] text-indigo-600 mt-0.5 truncate max-w-[240px]">{diagnosis}</p>}
               </div>
               <button onClick={() => {
-                onUpdate(patient.id, { extracted: null, plan: null, flags: null, fileName: "", continuityNote: null });
+                onUpdate(patient.id, { extracted: null, plan: null, flags: null, assessment: undefined, fileName: "", continuityNote: null });
               }} className="text-indigo-400 hover:text-indigo-700">
                 <X size={13} />
               </button>
@@ -1182,6 +1220,15 @@ function PatientCard({
           {/* Specialist perspectives: AI suggestions for a doctor, only when asked */}
           {patient.extracted && !patient.isExtracting && (
             <SpecialistSection key={`${patient.id}:${patient.fileName}`} extracted={patient.extracted} />
+          )}
+
+          {/* Assessment cards: one question at a time, before the care plan */}
+          {patient.extracted && !patient.isExtracting && patient.assessment && (
+            <AssessmentCards
+              state={patient.assessment}
+              onChange={(assessment) => onUpdate(patient.id, { assessment })}
+              onRetry={() => onLoadAssessment(patient.id, patient.extracted)}
+            />
           )}
 
           {/* Nurse queries */}
@@ -1230,10 +1277,12 @@ function PatientCard({
           {patient.extracted && (
             <button
               onClick={() => onGeneratePlan(patient.id)}
-              disabled={patient.isGeneratingPlan}
+              disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment)}
               className={`w-full flex items-center justify-center gap-2.5 py-3.5 rounded-xl font-bold text-sm transition-all ${
                 patient.isGeneratingPlan
                   ? "bg-indigo-100 text-indigo-400 cursor-not-allowed"
+                  : !canGeneratePlan(patient.assessment)
+                  ? "bg-slate-200 text-slate-500 cursor-not-allowed"
                   : "bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-200"
               }`}
             >
@@ -1243,6 +1292,9 @@ function PatientCard({
                 <><ClipboardList size={15} /> {patient.plan ? "Regenerate Care Plan" : "Generate Care Plan"}</>
               )}
             </button>
+          )}
+          {patient.extracted && !canGeneratePlan(patient.assessment) && (
+            <p className="text-[11px] text-slate-600 -mt-1">Answer or skip the questions above first. The care plan uses your answers.</p>
           )}
 
           {/* Plan error */}
@@ -1340,6 +1392,27 @@ function PatientCard({
                       <p className="text-xs text-slate-600 mt-0.5">{patient.plan.clinicalTimeline}</p>
                     )}
                   </div>
+                </div>
+              )}
+
+              {/* What the nurse reported in the cards, and what she skipped. Reported, never documented fact. */}
+              {patient.plan.nurseReported && (patient.plan.nurseReported.answered.length > 0 || patient.plan.nurseReported.skipped.length > 0) && (
+                <div className="rounded-xl border border-teal-200 bg-teal-50 px-4 py-3.5 space-y-2" aria-label="Reported by you this shift">
+                  <span className="text-xs font-bold text-teal-900">Reported by you this shift</span>
+                  {patient.plan.nurseReported.answered.map((a, i) => (
+                    <p key={`a${i}`} className="text-xs text-teal-950">
+                      <span className="font-semibold">{a.time || "Time not given"}</span> {a.question} {a.answer}
+                      <span className="text-teal-700"> (nurse-reported)</span>
+                    </p>
+                  ))}
+                  {patient.plan.nurseReported.skipped.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold text-teal-900">Not assessed (skipped, status unknown)</p>
+                      {patient.plan.nurseReported.skipped.map((s, i) => (
+                        <p key={`s${i}`} className="text-xs text-teal-950">{s.question}</p>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
