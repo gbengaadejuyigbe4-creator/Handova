@@ -246,6 +246,8 @@ describe("the question filter: questions ask, they never judge", () => {
     ["a number with a unit", "Has he passed 500 ml of urine?"],
     ["a normal range", "Is the pulse within normal range?"],
     ["a target", "Is the glucose at the target range?"],
+    ["a dose in grams", "Has he had paracetamol 1 g today?"],
+    ["a volume in litres", "Has he taken 2 L of fluid?"],
     ["an instruction to give", "Should you give paracetamol now?"],
     ["an instruction to start", "Can you start oxygen?"],
     ["an instruction to stop", "Did you stop the infusion?"],
@@ -494,8 +496,8 @@ describe("in the planner", () => {
     expect(src).toContain("nurseReported: toPlanPayload(patient.assessment),");
     expect(src).toContain("disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment) || patient.nurseQueries.length > MAX_NOTES_CHARS}");
     expect(src).toContain('p.assessment?.status === "loading"');
-    expect(src).toContain("assessment: undefined, fileName");
-    expect(src).toContain("plan: null, flags: null, assessment: undefined,\n      checkedItems: new Set(), continuityNote: null,");
+    expect(src).toContain("assessment: undefined, diagnoses: undefined, fileName");
+    expect(src).toContain("plan: null, flags: null, assessment: undefined, diagnoses: undefined,\n      checkedItems: new Set(), continuityNote: null,");
     expect(src).toContain("onRetry={() => onLoadAssessment(patient.id, patient.extracted)}");
     expect(src).toContain("nurseReported: patient.plan.nurseReported,");
     expect(src).toContain("onLoadAssessment={loadAssessment}");

@@ -12,6 +12,7 @@ import { guard, patientRoute } from "./_auth.js";
 import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 import { normalizeNurseReported, nurseReportedForPrompt, MAX_NOTES_CHARS } from "./_nurseReported.js";
 import { filterEscalationTriggers, recordTextFor } from "./_escalation.js";
+import { checkDoses } from "./_doseCheck.js";
 
 // ─── DRUG INTERACTION CHECK ───────────────────────────────────────────────────
 async function checkDrugInteractions(allMedications, currentDiagnosis, initialDiagnosis) {
@@ -193,6 +194,11 @@ PRIORITY LEVELS (used only to order the list, never shown to the nurse; do not s
 - WATCH
 - PRN
 
+WORDING RULES (the nurse reads this as a draft, not as orders):
+- Do NOT write urgency words of your own: no "STAT", "urgent", "urgently", "immediately" or "ASAP". Use the time of the item. Use an urgency word only when the record's own order uses it.
+- Medicines and doses come ONLY from the record, the doctor's orders or what the nurse typed. Never choose a medicine or a dose yourself. If an order has no dose, write the order without one.
+- Do NOT add clinical details the record does not give (infusion times, "as per protocol", contraindication lists, volumes, rates). If something needs checking, tell the nurse to check the doctor's order or the hospital protocol.
+
 CATEGORIES: MEDICATION | MONITORING | ASSESSMENT | INVESTIGATION | COMFORT | COMMUNICATION | EDUCATION
 
 OUTPUT RULE:
@@ -343,6 +349,9 @@ export default async function handler(req, res) {
       );
       plan.drugSafetyFlags = flags;
     }
+
+    // Doses: every dose the AI wrote must be in the record, the orders, or what the nurse typed. Others are flagged.
+    checkDoses(plan.plan, [recordTextFor(extracted, coverage.text), nurseQueries, ...nurseReported.answered.map((a) => a.answer)].filter(Boolean).join("\n"));
 
     // Escalation triggers: kept only when they quote the record. The AI's own limits are dropped, not shown.
     plan.escalationTriggers = filterEscalationTriggers(plan.escalationTriggers, recordTextFor(extracted, coverage.text)).kept;

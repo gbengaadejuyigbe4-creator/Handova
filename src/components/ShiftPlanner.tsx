@@ -15,6 +15,10 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { loadPlannerDraft, savePlannerDraft, clearPlannerDraft, PATIENT_DATA_CLEARED_EVENT } from "../utils/storage";
 import { createDraftSaver, isPristinePlanner } from "../utils/plannerDraft";
 import AssessmentCards from "./AssessmentCards";
+import NursingDiagnoses from "./NursingDiagnoses";
+import {
+  type DiagnosesState, diagnosesDone, diagnosesFailed, startDiagnosesLoading,
+} from "../utils/diagnoses";
 import { carryOverTicks } from "../utils/planTicks";
 import {
   type AssessmentState, canGeneratePlan, failLoading, startAsking, startLoading, toPlanPayload, MAX_NOTES_CHARS,
@@ -39,6 +43,8 @@ import { apiFetch } from "../auth/apiFetch";
 // ─── TYPES ───────────────────────────────────────────────────────────────────
 
 interface PlanItem {
+  // Set by the server: doses the AI wrote that are not in the record, the orders or what the nurse typed.
+  doseCheck?: { notInRecord: string[] };
   time: string;
   priority: "URGENT" | "HIGH" | "ROUTINE" | "PRN";
   category: string;
@@ -150,6 +156,8 @@ interface PatientEntry {
   updateHistory: ShiftUpdate[];
   // The assessment cards, asked before the plan. Undefined until a record is loaded.
   assessment?: AssessmentState;
+  // Nursing diagnoses (NANDA-style, AI draft), asked for together with the plan. Each is backed by quotes.
+  diagnoses?: DiagnosesState;
 }
 
 // ─── CONSTANTS ────────────────────────────────────────────────────────────────
@@ -225,7 +233,8 @@ function formatSavedAt(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "saved earlier";
   const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? `saved at ${time}` : `saved ${d.toLocaleDateString()} at ${time}`;
+  const day = d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return d.toDateString() === new Date().toDateString() ? `saved at ${time}` : `saved ${day} at ${time}`;
 }
 
 function newPatient(): PatientEntry {
@@ -531,7 +540,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     updatePatient(patientId, {
       extractError: "", fileName: file.name,
       isExtracting: true, extracted: null,
-      plan: null, flags: null, assessment: undefined,
+      plan: null, flags: null, assessment: undefined, diagnoses: undefined,
       checkedItems: new Set(), continuityNote: null,
     });
 
@@ -600,9 +609,40 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     }
   }, [updatePatient, loadAssessment]);
 
+  // Nursing diagnoses are drafted at the same time as the plan. A failure here never touches the plan.
+  const loadDiagnoses = useCallback(async (patientId: number, patient: PatientEntry) => {
+    if (!patient.extracted) return;
+    updatePatient(patientId, { diagnoses: startDiagnosesLoading() });
+    const settle = (next: DiagnosesState) =>
+      setPatients(prev => prev.map(p => (p.id === patientId && p.diagnoses?.status === "loading" ? { ...p, diagnoses: next } : p)));
+    try {
+      const response = await apiFetch("/api/nursing-diagnoses", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          extracted: {
+            ...patient.extracted.extracted,
+            allMedications: patient.extracted.extracted?.allMedications || patient.extracted.extracted?.medsAdministered || "",
+          },
+          filteredText: patient.extracted.emrClinicalText || patient.extracted.filteredText || "",
+          nurseQueries: patient.nurseQueries,
+          nurseReported: toPlanPayload(patient.assessment),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Nursing diagnoses failed.");
+      settle(diagnosesDone(Array.isArray(data.diagnoses) ? data.diagnoses : [], Number(data.dropped?.diagnoses) || 0));
+    } catch (err) {
+      settle(diagnosesFailed(err instanceof Error ? err.message : "Nursing diagnoses failed."));
+    }
+  }, [updatePatient]);
+
   const generatePlan = useCallback(async (patientId: number) => {
     const patient = patients.find(p => p.id === patientId);
     if (!patient?.extracted) return;
+
+    // The diagnoses are drafted at the same time as the plan.
+    loadDiagnoses(patientId, patient);
 
     // The old plan and its ticks stay in `patient` (this call's copy) until the new plan is ready, so a failure loses nothing.
     updatePatient(patientId, { isGeneratingPlan: true, planError: "", plan: null });
@@ -654,7 +694,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     } finally {
       updatePatient(patientId, { isGeneratingPlan: false });
     }
-  }, [patients, shiftStart, shiftEnd, currentTime, updatePatient]);
+  }, [patients, shiftStart, shiftEnd, currentTime, updatePatient, loadDiagnoses]);
 
   const updatePatientPlan = useCallback(async (patientId: number, newUpdateText: string) => {
     const patient = patients.find(p => p.id === patientId);
@@ -887,6 +927,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           onGenerateFlags={generateFlags}
           onCheckContinuity={checkContinuity}
           onLoadAssessment={loadAssessment}
+          onLoadDiagnoses={loadDiagnoses}
         />
       ))}
 
@@ -967,12 +1008,13 @@ interface PatientCardProps {
   onGenerateFlags: (id: number, extracted: any) => void;
   onCheckContinuity: (id: number, patientName: string, diagnosis: string) => void;
   onLoadAssessment: (id: number, extracted: any) => void;
+  onLoadDiagnoses: (id: number, patient: PatientEntry) => void;
 }
 
 function PatientCard({
   patient, pIndex, shiftStart, currentTime,
   fileRefs, onUpdate, onProcessFile, onGeneratePlan, onUpdatePlan,
-  onGenerateFlags, onCheckContinuity, onLoadAssessment,
+  onGenerateFlags, onCheckContinuity, onLoadAssessment, onLoadDiagnoses,
 }: PatientCardProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [noteCopied, setNoteCopied] = useState(false);
@@ -1204,7 +1246,7 @@ function PatientCard({
                 {diagnosis && <p className="text-[11px] text-indigo-600 mt-0.5 truncate max-w-[240px]">{diagnosis}</p>}
               </div>
               <button onClick={() => {
-                onUpdate(patient.id, { extracted: null, plan: null, flags: null, assessment: undefined, fileName: "", continuityNote: null });
+                onUpdate(patient.id, { extracted: null, plan: null, flags: null, assessment: undefined, diagnoses: undefined, fileName: "", continuityNote: null });
               }} className="text-indigo-400 hover:text-indigo-700">
                 <X size={13} />
               </button>
@@ -1384,6 +1426,11 @@ function PatientCard({
                           {item.intervention}
                         </p>
                         <p className="text-[11px] text-slate-400 mt-0.5 leading-relaxed">{item.rationale}</p>
+                        {item.doseCheck && item.doseCheck.notInRecord.length > 0 && (
+                          <p className="text-[11px] font-semibold text-orange-700 mt-0.5" role="alert">
+                            Dose not found in the record: {item.doseCheck.notInRecord.join(", ")}. Check the doctor&apos;s order before you give it.
+                          </p>
+                        )}
                       </div>
                     </div>
                   );
@@ -1479,6 +1526,11 @@ function PatientCard({
                     </div>
                   ))}
                 </div>
+              )}
+
+              {/* Nursing diagnoses (NANDA-style, AI draft), beside the priorities above */}
+              {patient.diagnoses && (
+                <NursingDiagnoses state={patient.diagnoses} onRetry={() => onLoadDiagnoses(patient.id, patient)} />
               )}
 
               {/* Drug check did not run: never let this look like "no flags" */}

@@ -123,7 +123,7 @@ describe("how sign-in is wired into the app", () => {
   });
   it("covers every API route the app calls", () => {
     const calls = all.flatMap(({ s }) => [...s.matchAll(/apiFetch\(\s*"(\/api\/[a-z-]+)"/g)].map((m) => m[1]));
-    for (const route of ["/api/assessment-questions", "/api/extract-emr", "/api/generate", "/api/generate-questions", "/api/plan-shift", "/api/predict-flags", "/api/shift-update", "/api/handover-brief", "/api/specialist", "/api/account"]) {
+    for (const route of ["/api/assessment-questions", "/api/nursing-diagnoses", "/api/extract-emr", "/api/generate", "/api/generate-questions", "/api/plan-shift", "/api/predict-flags", "/api/shift-update", "/api/handover-brief", "/api/specialist", "/api/account"]) {
       expect(calls.concat(all.some(({ s }) => s.includes("/api/account")) ? ["/api/account"] : []), route).toContain(route);
     }
     expect(read("src/utils/voiceCapture.ts")).toContain('"/api/transcribe"');

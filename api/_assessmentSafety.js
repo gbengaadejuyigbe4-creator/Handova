@@ -19,12 +19,22 @@ const COMPARISON = new RegExp(
 );
 // A number with a unit is a value or a limit, not a question about what to check.
 const NUMBER_UNIT = new RegExp(
-  String.raw`\d\s*(mmhg|mm hg|bpm|mg|mcg|µg|ml|mls|l/min|litres?|°c|°f|mmol|mol|g/dl|g/l|iu|units?|kg|%|per ?cent|breaths|beats)`,
+  String.raw`\d\s*(mmhg|mm hg|bpm|mg|mcg|µg|ml|mls|l/min|litres?|°c|°f|mmol|mol|g/dl|g/l|iu|units?|kg|g(?![a-z/])|grams?|l(?![a-z/])|%|per ?cent|breaths|beats)`,
   "i",
 );
 const RANGE_WORDS = /\b(normal range|within normal|normal limits|target range|target of|threshold|cut-?off|reference range|should be|must be|ideal|goal of)\b/i;
 // The cards ask. They do not tell the nurse to give, start, stop or change treatment.
 const INSTRUCTIONS = /\b(give|administer|start|stop|increase|decrease|titrate|prescribe|dose|dosage|bolus|commence|discontinue)\b/i;
+
+/** A comparison next to a number, or a normal range / target: a limit the app must never set. */
+export function hasThreshold(text) {
+  return typeof text === "string" && (COMPARISON.test(text) || RANGE_WORDS.test(text));
+}
+
+/** A number with a unit: a dose, a volume or a limit. */
+export function hasNumberUnit(text) {
+  return typeof text === "string" && NUMBER_UNIT.test(text);
+}
 
 export function isSafeAssessmentText(text) {
   return typeof text === "string" && !COMPARISON.test(text) && !NUMBER_UNIT.test(text) && !RANGE_WORDS.test(text) && !INSTRUCTIONS.test(text);

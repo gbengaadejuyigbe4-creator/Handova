@@ -10,6 +10,7 @@
  */
 
 import { settleAfterRestore } from "./assessment";
+import { settleDiagnosesAfterRestore } from "./diagnoses";
 
 export const PLANNER_DRAFT_VERSION = 1;
 
@@ -69,9 +70,11 @@ export function restorePlannerDraft(raw: string | null): RestoredPlannerDraft | 
     if (!p || typeof p !== "object" || !Number.isInteger(p.id) || seen.has(p.id)) continue;
     seen.add(p.id);
     const assessment = settleAfterRestore(p.assessment);
+    const diagnoses = settleDiagnosesAfterRestore(p.diagnoses);
     patients.push({
       ...p,
       assessment,
+      diagnoses,
       checkedItems: new Set<number>(Array.isArray(p.checkedItems) ? p.checkedItems.filter((n: unknown) => Number.isInteger(n)) : []),
       isExtracting: false,
       isGeneratingPlan: false,

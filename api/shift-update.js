@@ -9,6 +9,7 @@ import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_g
 import { guard, patientRoute } from "./_auth.js";
 import { limitRecord, cutNoteForPrompt, coverageForClient } from "./_recordLimit.js";
 import { filterEscalationTriggers, recordTextFor } from "./_escalation.js";
+import { checkDoses } from "./_doseCheck.js";
 
 function buildUpdatePrompt(extracted, coverage, originalPlan, updateHistory, newUpdate, shiftStart, shiftEnd, currentTime) {
   const { name, currentDiagnosis, initialDiagnosis, doctorsPlan, allMedications, medsAdministered, vitals, summary, prognosisTrend, clinicalTimeline, surgeryName } = extracted;
@@ -52,7 +53,8 @@ INSTRUCTIONS:
 3. TRAJECTORY — where is this patient heading based on all updates?
 4. ESCALATE — if any update suggests the patient needs immediate doctor review, flag it
 5. REVISE — generate updated plan from now to end of shift
-6. ESCALATION TRIGGERS — list only findings that the record itself says to report, and copy the exact words from the record into "source". Never write your own limits, ranges or numbers. Leave the list empty if the record gives none.
+6. WORDING — Do NOT write urgency words of your own ("STAT", "urgent", "urgently", "immediately", "ASAP") unless the record's own order uses them. Medicines and doses come ONLY from the record, the doctor's orders or what the nurse typed; never choose one yourself. Do NOT add clinical details the record does not give (infusion times, "as per protocol", contraindication lists, volumes, rates).
+7. ESCALATION TRIGGERS — list only findings that the record itself says to report, and copy the exact words from the record into "source". Never write your own limits, ranges or numbers. Leave the list empty if the record gives none.
 
 OUTPUT valid JSON only, no markdown:
 {
@@ -135,6 +137,11 @@ export default async function handler(req, res) {
     const result = extractJson(text);
     console.log(`[Handova ShiftUpdate] Complete — trajectory: ${result?.delta?.trajectory}, escalate: ${result?.escalate}`);
     res.writeHead(200, { "Content-Type": "application/json", ...corsHeaders });
+    // Doses: every dose the AI wrote in the revised plan must be in the record or what the nurse typed.
+    if (result && Array.isArray(result.revisedPlan)) {
+      checkDoses(result.revisedPlan, [recordTextFor(extracted, coverage.text), newUpdate?.text, ...(Array.isArray(updateHistory) ? updateHistory.map((u) => u?.text) : [])].filter((v) => typeof v === "string" && v).join("\n"));
+    }
+
     // Escalation triggers: kept only when they quote the record. If none do, the plan keeps its earlier ones.
     if (result && typeof result === "object" && !Array.isArray(result)) {
       const { kept } = filterEscalationTriggers(result.updatedEscalationTriggers, recordTextFor(extracted, coverage.text));
