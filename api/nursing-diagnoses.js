@@ -31,6 +31,9 @@ NURSE'S OWN NOTES: ${nurseQueries ? nurseQueries : "None"}
 
 RULES:
 - A diagnosis is YOUR interpretation. It is a draft for the nurse. Never write it as if the record said it.
+- "diagnosis" is the LABEL ONLY, for example "Acute pain" or "Risk for infection". Put the cause in "relatedTo". Never write "related to" or "as evidenced by" inside the label.
+- For an actual problem, every evidence point must show that the problem IS present. Never use a finding that shows it is absent (for example, "clean and dry" does not support "impaired skin integrity"). If the only evidence points the other way, do not write that diagnosis.
+- For a "Risk for ..." diagnosis, the evidence points are the risk factors that are present, quoted in the same way.
 - "evidence" lists what supports the diagnosis. Each point needs a "quote": the EXACT words copied from the record text above ("source": "record"), or from what the nurse reported or wrote ("source": "nurse"). Do not paraphrase the quote. If you cannot quote it, do not use it.
 - Never use a skipped question as evidence. Skipped means unknown.
 - Do NOT write normal ranges, targets, thresholds, doses, volumes or any number to compare against.

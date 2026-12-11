@@ -17,6 +17,8 @@ interface Props {
   state: AssessmentState;
   onChange: (next: AssessmentState) => void;
   onRetry: () => void;
+  /** What the summary calls this set of cards. */
+  title?: string;
 }
 
 function QuestionCard({ state, onChange }: { state: AssessmentState; onChange: (s: AssessmentState) => void }) {
@@ -30,7 +32,7 @@ function QuestionCard({ state, onChange }: { state: AssessmentState; onChange: (
     <div className="card space-y-3" aria-label="Assessment question">
       <div className="flex items-center justify-between gap-3">
         <p className="text-xs font-bold text-teal-800">Question {state.index + 1} of {total}</p>
-        <p className="text-[11px] text-slate-500">{q.kind === "vital" ? "Vital sign" : "Nursing assessment"}</p>
+        <p className="text-[11px] text-slate-500">{q.kind === "vital" ? "Vital sign" : q.kind === "review" ? "Overall condition review" : "Nursing assessment"}</p>
       </div>
       <div className="h-1.5 rounded-full bg-slate-200" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={state.index}>
         <div className="h-1.5 rounded-full bg-teal-700" style={{ width: `${(state.index / total) * 100}%` }} />
@@ -79,7 +81,7 @@ function QuestionCard({ state, onChange }: { state: AssessmentState; onChange: (
   );
 }
 
-export default function AssessmentCards({ state, onChange, onRetry }: Props) {
+export default function AssessmentCards({ state, onChange, onRetry, title = "Assessment" }: Props) {
   if (state.status === "loading") {
     return (
       <div className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5" role="status">
@@ -108,12 +110,14 @@ export default function AssessmentCards({ state, onChange, onRetry }: Props) {
 
   // done
   if (state.questions.length === 0) return null;
-  const answered = state.entries.filter((e) => e.status === "answered");
-  const skipped = state.entries.filter((e) => e.status === "skipped");
+  // Counts are for the questions on screen. Earlier rounds stay saved, but are not listed again here.
+  const shown = state.questions.map((q) => entryFor(state, q.id));
+  const answered = shown.filter((e) => e?.status === "answered");
+  const skipped = shown.filter((e) => e?.status === "skipped");
   return (
     <div className="card space-y-3" aria-label="Assessment summary">
       <div className="flex items-center justify-between gap-3">
-        <p className="text-xs font-bold text-teal-800">Assessment: {answered.length} answered, {skipped.length} skipped</p>
+        <p className="text-xs font-bold text-teal-800">{title}: {answered.length} answered, {skipped.length} skipped</p>
         <button type="button" onClick={() => onChange(reopen(state))} className="text-xs font-semibold text-slate-700 underline">Review answers</button>
       </div>
       <ul className="space-y-1.5">

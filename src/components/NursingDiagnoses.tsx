@@ -44,7 +44,7 @@ export default function NursingDiagnoses({ state, onRetry }: Props) {
       <div>
         <p className="text-xs font-bold text-teal-900">Nursing diagnoses (NANDA-style wording, AI draft for you to check)</p>
         <p className="text-[11px] text-teal-800 mt-0.5">
-          Each point quotes the record or your own answers. The diagnosis itself is the AI&apos;s reading of them, not a finding in the record.
+          Each point quotes the record or your own answers. The diagnosis itself is the AI&apos;s reading of them, not a finding in the record. Check that each point really supports its diagnosis.
         </p>
       </div>
 
@@ -63,7 +63,7 @@ export default function NursingDiagnoses({ state, onRetry }: Props) {
 
           <div className="mt-2 space-y-2">
             <div>
-              <p className="text-[11px] font-semibold text-slate-800">As evidenced by</p>
+              <p className="text-[11px] font-semibold text-slate-800">{d.kind === "risk" ? "Risk factors" : "As evidenced by"}</p>
               {d.evidence.map((e, i) => (
                 <p key={i} className="text-[11px] text-slate-700">
                   {e.finding}{" "}

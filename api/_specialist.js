@@ -20,6 +20,7 @@
  */
 
 import { findUngroundedNumbers } from "./_flagSafety.js";
+import { isSafeAssessmentText } from "./_assessmentSafety.js";
 
 export const SPECIALIST_DISCLAIMER =
   "AI-generated suggestion for the responsible clinician's consideration. " +
@@ -74,13 +75,13 @@ export function redactName(text, name) {
  * The patient's name is NOT included, and is removed from the record lines.
  */
 export function buildSnapshot(input = {}) {
-  const { extracted = {}, summary = "", unreviewedResults = [], filteredText = "" } = input;
+  const { extracted = {}, summary = "", unreviewedResults = [], filteredText = "", nurseReported = null, nurseNotes = "", updates = [] } = input;
   const name = extracted.name || "";
   const facts = [];
-  const add = (label, value, source) => {
+  const add = (label, value, source, verification = "unverified") => {
     const v = clean(redactName(value, name));
     if (!v) return;
-    facts.push({ id: `F${facts.length + 1}`, label, value: v, source, verification: "unverified" });
+    facts.push({ id: `F${facts.length + 1}`, label, value: v, source, verification });
   };
 
   const SRC = "extracted from the HMS export";
@@ -104,6 +105,21 @@ export function buildSnapshot(input = {}) {
   (Array.isArray(unreviewedResults) ? unreviewedResults : []).slice(0, 10).forEach((r, i) => {
     add(`Result awaiting review ${i + 1}`, r, SRC);
   });
+  // What the nurse reported at the bedside. Kept apart from the record: its own label, source and
+  // verification, so the AI and the reader can always tell it from what the hospital documented.
+  const NURSE = "reported by the nurse at the bedside, not documented in the hospital record";
+  for (const a of Array.isArray(nurseReported?.answered) ? nurseReported.answered : []) {
+    add(`Nurse-reported at ${a.time || "a time not given"}: ${clean(a.question)}`, a.answer, NURSE, "nurse-reported");
+  }
+  add("Nurse's notes", nurseNotes, NURSE, "nurse-reported");
+  for (const u of Array.isArray(updates) ? updates : []) {
+    add(`Nurse update at ${u.time || "a time not given"}`, u.text, NURSE, "nurse-reported");
+  }
+  // Questions the nurse skipped are UNKNOWN. They are listed so the AI never assumes they were normal.
+  const notAssessed = (Array.isArray(nurseReported?.skipped) ? nurseReported.skipped : [])
+    .map((s) => clean(redactName(s?.question, name)))
+    .filter(Boolean);
+
   add("AI-written summary of the export", summary, "AI summary, not a verified fact");
 
   const lines = String(filteredText || "")
@@ -121,7 +137,9 @@ export function buildSnapshot(input = {}) {
     ...lines.map((l) => l.id),
   ]);
   const recordText = [...facts.map((f) => f.value), ...lines.map((l) => l.text)].join("\n");
-  return { facts, lines, ids, coverageIds, recordText };
+  const answeredQuestions = (Array.isArray(nurseReported?.answered) ? nurseReported.answered : []).map((a) => clean(a.question)).filter(Boolean);
+
+  return { facts, lines, ids, coverageIds, recordText, notAssessed, answeredQuestions };
 }
 
 // ---------------------------------------------------------------------------------
@@ -168,6 +186,10 @@ export function buildPrompt(snapshot, lenses) {
   const facts = snapshot.facts.map((f) => `${f.id} [${f.label}]: ${f.value}`).join("\n") || "(none)";
   const lines = snapshot.lines.map((l) => `${l.id}: ${l.text}`).join("\n") || "(none)";
   const lensList = lenses.map((l) => `- ${l.key}: ${l.label}`).join("\n");
+  const notAssessed = snapshot.notAssessed || [];
+  const notAssessedBlock = notAssessed.length
+    ? `\nNOT ASSESSED BY THE NURSE (she skipped these, so their status is UNKNOWN):\n${notAssessed.map((q) => `- ${q}`).join("\n")}\n`
+    : "";
 
   return `You are helping a doctor on a Nigerian hospital ward. You write SUGGESTIONS for the doctor to consider, as a clinician might offer a colleague. You are not a specialist consultation, you do not diagnose, and you do not give orders. The doctor decides everything.
 
@@ -178,7 +200,7 @@ ${facts}
 
 RECORD LINES:
 ${lines}
-
+${notAssessedBlock}
 WRITE ONE PERSPECTIVE FOR EACH OF THESE SPECIALTY LENSES (use the key exactly):
 ${lensList}
 
@@ -207,6 +229,13 @@ RULES:
    - unknown: you cannot tell
    Never claim in_plan or partly_in_plan without citing. The plan may exist outside this export, so "not_in_plan" means "not found in this record", not "not planned"
 
+12. BEDSIDE REPORTS: facts whose label starts with "Nurse-reported", "Nurse update" or "Nurse's notes" were typed by the nurse at the bedside. They are NOT in the hospital record and are unverified. Say "the nurse reported", never "the record shows". If a nurse report differs from the record, say that they differ and do not choose between them. Never use a nurse report to claim something is already in the doctor's plan
+13. NOT ASSESSED items are UNKNOWN. Never treat them as normal, stable, done or absent. You may suggest that the clinician ask for them
+
+14. REQUESTS: ask the nurse for up to 6 things to assess or report NOW that would change your interpretation. "assessment" = a specific bedside assessment or vital sign. "review" = a review of the patient's overall condition. Include one "review" asking how the patient is overall compared with the start of the shift, in her own words. Each request is ONE question ending with "?" and tied to a fact in "basis"
+15. Requests only ask WHAT to check or report. Never say what a value means. No normal ranges, targets, thresholds, doses, or instructions to give, start, stop or change anything
+16. Do NOT ask again what the nurse already reported (facts labelled Nurse-reported). You may ask again about items under NOT ASSESSED
+
 OUTPUT: valid JSON only, no markdown, in exactly this shape:
 {
   "perspectives": [
@@ -232,7 +261,8 @@ OUTPUT: valid JSON only, no markdown, in exactly this shape:
       "escalation": [{"text": "...", "basis": [], "coverage": "unknown"}],
       "limitations": ["..."]
     }
-  ]
+  ],
+  "requests": [{"kind": "assessment | review", "question": "one question ending with ?", "why": "why it matters for this patient", "basis": ["F1"]}]
 }`;
 }
 
@@ -245,6 +275,11 @@ const ORDER_START =
 const ORDER_PHRASE = /\b(?:you must|must be (?:given|started|stopped|done)|should immediately|immediately (?:give|start|administer|stop))\b/i;
 
 /** True if the text reads as an order or command rather than a suggestion. */
+export const MAX_REQUESTS = 6;
+
+// A request asks the nurse for a finding. "Should ...?" asks for a decision, which is the doctor's.
+const DECISION_QUESTION = /^\s*(?:should|would|could|shall|do you think|do you recommend|is it advisable)\b/i;
+
 export function isOrderLikeWording(text) {
   const t = clean(text);
   return ORDER_START.test(t) || ORDER_PHRASE.test(t);
@@ -338,12 +373,37 @@ function cleanGaps(list, snapshot, counters) {
  * Validates and labels the AI's reply. Throws if it is not usable.
  * `now` is injectable so tests are deterministic.
  */
+/**
+ * The questions the specialist wants to put to the nurse. Each one is checked like everything else the AI
+ * writes: it must be a short question, tied to a real fact, with no threshold, range, dose, instruction
+ * or order, and never a repeat of something the nurse already answered.
+ */
+function cleanRequests(raw, snapshot, counters) {
+  const seen = new Set((snapshot.answeredQuestions || []).map((q) => clean(q).toLowerCase()));
+  const out = [];
+  for (const r of asArray(raw)) {
+    const question = clean(typeof r?.question === "string" ? r.question : "");
+    const why = clean(typeof r?.why === "string" ? r.why : "");
+    const basis = asArray(r?.basis).filter((id) => typeof id === "string" && snapshot.ids.has(id));
+    const key = question.toLowerCase();
+    const ok =
+      question.length >= 8 && question.length <= 200 && question.endsWith("?") && !DECISION_QUESTION.test(question) &&
+      why.length <= 200 && basis.length >= 1 && !seen.has(key) &&
+      isSafeAssessmentText(question) && isSafeAssessmentText(why) &&
+      !isOrderLikeWording(question) && !isOrderLikeWording(why);
+    if (!ok || out.length >= MAX_REQUESTS) { counters.droppedRequests += 1; continue; }
+    seen.add(key);
+    out.push({ id: `s${out.length + 1}`, kind: r.kind === "review" ? "review" : "assessment", question, why, basis: [...new Set(basis)] });
+  }
+  return out;
+}
+
 export function normalizeSpecialistResult(raw, snapshot, lenses, now = new Date()) {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.perspectives)) {
     throw new Error("AI returned perspectives in an unexpected format.");
   }
 
-  const counters = { invalidCitations: 0, orderLikeItems: 0, invalidGaps: 0, droppedPerspectives: 0, coverageDowngraded: 0 };
+  const counters = { invalidCitations: 0, orderLikeItems: 0, invalidGaps: 0, droppedPerspectives: 0, coverageDowngraded: 0, droppedRequests: 0 };
   const allowed = new Map(lenses.map((l) => [l.key, l]));
   const seen = new Set();
   const perspectives = [];
@@ -391,8 +451,12 @@ export function normalizeSpecialistResult(raw, snapshot, lenses, now = new Date(
     if (perspectives.length >= MAX_PERSPECTIVES) break;
   }
 
+  // Questions for the nurse. Checked after the perspectives so the counters above stay together.
+  const requests = cleanRequests(raw.requests, snapshot, counters);
+
   return {
     perspectives,
+    requests,
     notice: SPECIALIST_NOTICE,
     disclaimer: SPECIALIST_DISCLAIMER,
     meta: {

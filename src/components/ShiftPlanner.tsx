@@ -22,6 +22,7 @@ import {
 import { carryOverTicks } from "../utils/planTicks";
 import {
   type AssessmentState, canGeneratePlan, failLoading, startAsking, startLoading, toPlanPayload, MAX_NOTES_CHARS,
+  mergeReported, toReportedPayload,
 } from "../utils/assessment";
 import {
   FileUp, Loader2, AlertCircle, Clock, ClipboardList,
@@ -156,6 +157,8 @@ interface PatientEntry {
   updateHistory: ShiftUpdate[];
   // The assessment cards, asked before the plan. Undefined until a record is loaded.
   assessment?: AssessmentState;
+  // The nurse's answers to the specialist's questions (up to three rounds). Reported, never documented fact.
+  followUp?: AssessmentState;
   // Nursing diagnoses (NANDA-style, AI draft), asked for together with the plan. Each is backed by quotes.
   diagnoses?: DiagnosesState;
 }
@@ -229,6 +232,11 @@ let patientCounter = 0;
 function keepPatientCounterAbove(n: number) {
   if (n > patientCounter) patientCounter = n;
 }
+/** Everything the nurse has reported: the first cards and the specialist's questions. Skipped is never an answer. */
+function reportedAll(p: PatientEntry) {
+  return mergeReported(toPlanPayload(p.assessment), toReportedPayload(p.followUp));
+}
+
 function formatSavedAt(iso: string): string {
   const d = new Date(iso);
   if (isNaN(d.getTime())) return "saved earlier";
@@ -540,7 +548,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     updatePatient(patientId, {
       extractError: "", fileName: file.name,
       isExtracting: true, extracted: null,
-      plan: null, flags: null, assessment: undefined, diagnoses: undefined,
+      plan: null, flags: null, assessment: undefined, followUp: undefined, diagnoses: undefined,
       checkedItems: new Set(), continuityNote: null,
     });
 
@@ -626,7 +634,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           },
           filteredText: patient.extracted.emrClinicalText || patient.extracted.filteredText || "",
           nurseQueries: patient.nurseQueries,
-          nurseReported: toPlanPayload(patient.assessment),
+          nurseReported: reportedAll(patient),
         }),
       });
       const data = await response.json();
@@ -663,7 +671,7 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
           shiftStart, shiftEnd, currentTime,
           nurseQueries: patient.nurseQueries,
           // The cards: what she answered, and (separately) what she skipped. Skipped is never an answer.
-          nurseReported: toPlanPayload(patient.assessment),
+          nurseReported: reportedAll(patient),
         }),
       });
       const data = await response.json();
@@ -1246,7 +1254,7 @@ function PatientCard({
                 {diagnosis && <p className="text-[11px] text-indigo-600 mt-0.5 truncate max-w-[240px]">{diagnosis}</p>}
               </div>
               <button onClick={() => {
-                onUpdate(patient.id, { extracted: null, plan: null, flags: null, assessment: undefined, diagnoses: undefined, fileName: "", continuityNote: null });
+                onUpdate(patient.id, { extracted: null, plan: null, flags: null, assessment: undefined, followUp: undefined, diagnoses: undefined, fileName: "", continuityNote: null });
               }} className="text-indigo-400 hover:text-indigo-700">
                 <X size={13} />
               </button>
@@ -1271,7 +1279,15 @@ function PatientCard({
 
           {/* Specialist perspectives: AI suggestions for a doctor, only when asked */}
           {patient.extracted && !patient.isExtracting && (
-            <SpecialistSection key={`${patient.id}:${patient.fileName}`} extracted={patient.extracted} />
+            <SpecialistSection
+              key={`${patient.id}:${patient.fileName}`}
+              extracted={patient.extracted}
+              nurseReported={reportedAll(patient)}
+              followUp={patient.followUp}
+              onFollowUp={(followUp) => onUpdate(patient.id, { followUp })}
+              nurseNotes={patient.nurseQueries}
+              updates={(patient.updateHistory || []).map((u) => ({ time: u.time, text: u.text }))}
+            />
           )}
 
           {/* Assessment cards: one question at a time, before the care plan */}

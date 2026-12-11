@@ -457,6 +457,6 @@ describe("in the planner", () => {
     expect(src).toContain("onRetry={() => onLoadDiagnoses(patient.id, patient)}");
     expect(src).toContain("onLoadDiagnoses={loadDiagnoses}");
     expect(src).toContain('toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })');
-    expect(src).toContain("nurseReported: toPlanPayload(patient.assessment),");
+    expect(src).toContain("nurseReported: reportedAll(patient),");
   });
 });

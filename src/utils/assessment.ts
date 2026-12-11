@@ -11,7 +11,7 @@
  *  - Nothing here decides what a value means. There are no thresholds.
  */
 
-export type AssessmentKind = "vital" | "assessment";
+export type AssessmentKind = "vital" | "assessment" | "review";
 
 export interface AssessmentQuestion {
   id: string;
@@ -36,6 +36,8 @@ export interface AssessmentState {
   entries: NurseReportedEntry[];
   index: number;
   error: string;
+  /** Which round of the specialist's questions this is (1, 2, 3). Not used by the first assessment cards. */
+  round?: number;
 }
 
 export const MAX_ANSWER_CHARS = 1000;
@@ -43,6 +45,9 @@ export const MAX_ANSWER_CHARS = 1000;
 export const MAX_NOTES_CHARS = 2000;
 
 const clock = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+
+/** The specialist may ask the nurse questions in at most this many rounds, so the loop cannot run on. */
+export const MAX_ROUNDS = 3;
 
 export function startLoading(): AssessmentState {
   return { status: "loading", questions: [], entries: [], index: 0, error: "" };
@@ -138,16 +143,58 @@ export function toPlanPayload(s: AssessmentState | null | undefined) {
   return { answered, skipped };
 }
 
+/**
+ * Starts a round of the specialist's questions. Everything the nurse already answered or skipped is kept.
+ * A question she has already answered or skipped is not asked again. When nothing new is left, nothing
+ * changes and no round is used up.
+ */
+export function startRound(prev: AssessmentState | null | undefined, questions: AssessmentQuestion[], round: number): AssessmentState {
+  const entries = prev?.entries ?? [];
+  const done = new Set(entries.map((e) => e.question.trim().toLowerCase()));
+  const fresh = questions
+    .filter((q) => !done.has(q.question.trim().toLowerCase()))
+    .map((q) => ({ ...q, id: `s${round}-${q.id}` }));
+  if (fresh.length === 0) return prev ?? { status: "done", questions: [], entries: [], index: 0, error: "", round: 0 };
+  return { status: "asking", questions: fresh, entries, index: 0, error: "", round };
+}
+
+/** What the nurse has reported so far, from every entry. A question she has not reached is not in here. */
+export function toReportedPayload(s: AssessmentState | null | undefined) {
+  if (!s) return { answered: [], skipped: [] };
+  const answered = s.entries
+    .filter((e) => e.status === "answered" && e.answer.trim())
+    .map((e) => ({ time: e.time, question: e.question, answer: e.answer }));
+  const skipped = s.entries.filter((e) => e.status === "skipped").map((e) => ({ question: e.question }));
+  return { answered, skipped };
+}
+
+type Reported = { answered: Array<{ time: string; question: string; answer: string }>; skipped: Array<{ question: string }> };
+
+/** Joins two sets of reports. A question skipped in one round and answered in another is no longer skipped. */
+export function mergeReported(a: Reported, b: Reported): Reported {
+  const answered = [...a.answered, ...b.answered];
+  const answeredText = new Set(answered.map((x) => x.question.trim().toLowerCase()));
+  const seen = new Set<string>();
+  const skipped = [...a.skipped, ...b.skipped].filter((s) => {
+    const key = s.question.trim().toLowerCase();
+    if (answeredText.has(key) || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { answered, skipped };
+}
+
 /** After a refresh a request that was running has ended: the cards must not stay "loading" forever. */
 export function settleAfterRestore(s: AssessmentState | null | undefined): AssessmentState | undefined {
   if (!s || typeof s !== "object") return undefined;
   const questions = Array.isArray(s.questions) ? s.questions : [];
   const entries = Array.isArray(s.entries) ? s.entries : [];
   const index = Number.isInteger(s.index) && s.index >= 0 ? s.index : 0;
+  const round = Number.isInteger(s.round) && (s.round as number) >= 0 ? s.round : undefined;
   if (s.status === "loading") {
     return { status: "error", questions: [], entries: [], index: 0, error: "The questions were interrupted. Try again, or continue without them." };
   }
-  if (s.status === "asking" && index >= questions.length) return { status: "done", questions, entries, index: questions.length, error: "" };
-  if (s.status === "asking" || s.status === "done" || s.status === "error") return { status: s.status, questions, entries, index, error: typeof s.error === "string" ? s.error : "" };
+  if (s.status === "asking" && index >= questions.length) return { status: "done", questions, entries, index: questions.length, error: "", round };
+  if (s.status === "asking" || s.status === "done" || s.status === "error") return { status: s.status, questions, entries, index, error: typeof s.error === "string" ? s.error : "", round };
   return undefined;
 }

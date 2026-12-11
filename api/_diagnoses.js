@@ -27,6 +27,27 @@ const MEDICINE_ORDERING = /\b(administer|prescribe|titrate|bolus|dose|dosage|com
 
 const clean = (s) => !hasThreshold(s) && !hasNumberUnit(s);
 
+// The label is the label only. The AI sometimes writes the cause or the evidence into it.
+const CAUSE_WORDS = /\s+(?:related to|r\/t|due to|secondary to)\s+/i;
+const EVIDENCE_WORDS = /\s+(?:as evidenced by|aeb)\s+/i;
+
+/** Splits "Risk for infection related to a drain" into the label and the cause. */
+export function splitLabel(raw) {
+  let label = String(raw ?? "").trim();
+  let cause = "";
+  const ev = label.search(EVIDENCE_WORDS);
+  if (ev >= 0) label = label.slice(0, ev).trim(); // the evidence is checked on its own, never taken from the label
+  const m = label.match(CAUSE_WORDS);
+  if (m) {
+    cause = label.slice(m.index + m[0].length).trim();
+    label = label.slice(0, m.index).trim();
+  }
+  return { label, cause };
+}
+
+/** "Risk for ..." diagnoses are about risk factors, not about a problem already present. */
+export const isRiskDiagnosis = (label) => /^\s*risk for\b/i.test(String(label ?? ""));
+
 function checkEvidence(raw, recordNorm, nurseNorm) {
   const finding = text(raw?.finding, 200);
   const quote = text(raw?.quote, 300);
@@ -55,9 +76,12 @@ export function normalizeDiagnoses(raw, recordText, nurseText) {
   const dropped = { diagnoses: 0, evidence: 0, interventions: 0 };
 
   for (const d of list) {
-    const diagnosis = text(d?.diagnosis, 80);
+    const split = splitLabel(typeof d?.diagnosis === "string" ? d.diagnosis : "");
+    const diagnosis = text(split.label, 80);
     const key = norm(diagnosis);
-    const relatedTo = text(d?.relatedTo, 200);
+    // The cause the AI gave on its own wins. A cause found inside the label is used only if there is none.
+    const given = text(typeof d?.relatedTo === "string" ? d.relatedTo.replace(/^\s*related to\s+/i, "") : "", 200);
+    const relatedTo = given || text(split.cause, 200);
     const goal = text(d?.goal, 250);
     const evaluation = text(d?.evaluation, 250);
 
@@ -84,7 +108,7 @@ export function normalizeDiagnoses(raw, recordText, nurseText) {
     if (!valid || items.length >= MAX_DIAGNOSES) { dropped.diagnoses++; continue; }
 
     seen.add(key);
-    items.push({ id: `d${items.length + 1}`, diagnosis, relatedTo, evidence, goal, interventions, evaluation });
+    items.push({ id: `d${items.length + 1}`, diagnosis, kind: isRiskDiagnosis(diagnosis) ? "risk" : "actual", relatedTo, evidence, goal, interventions, evaluation });
   }
   return { items, dropped };
 }

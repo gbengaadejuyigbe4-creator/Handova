@@ -11,7 +11,7 @@
 
 /** The nurse's own typed notes. The screen stops her at this length, and the server refuses more rather than cut it. */
 export const MAX_NOTES_CHARS = 2000;
-export const MAX_ENTRIES = 12;
+export const MAX_ENTRIES = 30;
 export const MAX_QUESTION_CHARS = 300;
 export const MAX_ANSWER_CHARS = 1000;
 
@@ -42,6 +42,23 @@ export function normalizeNurseReported(raw) {
     out.skipped.push({ question });
   }
   return out;
+}
+
+export const MAX_UPDATES = 10;
+export const MAX_UPDATE_CHARS = 1000;
+
+/** The mid-shift updates the nurse typed. The newest 10 are kept, and the rest are counted, never hidden. */
+export function normalizeUpdates(raw) {
+  const list = Array.isArray(raw) ? raw : [];
+  const good = [];
+  let dropped = 0;
+  for (const u of list) {
+    const text = typeof u?.text === "string" ? u.text.trim() : "";
+    if (!text || text.length > MAX_UPDATE_CHARS) { dropped++; continue; }
+    good.push({ time: TIME.test(u?.time) ? u.time : "", text });
+  }
+  const items = good.slice(-MAX_UPDATES);
+  return { items, dropped: dropped + (good.length - items.length) };
 }
 
 /** The block added to the plan prompt. Empty when the nurse reported nothing and skipped nothing. */

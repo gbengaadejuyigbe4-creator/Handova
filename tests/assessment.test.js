@@ -203,12 +203,12 @@ describe("checked again on the server: what the nurse reported", () => {
     expect(n.dropped).toBe(7);
   });
 
-  it("allows at most 12 of each, and counts the rest as dropped", () => {
-    const many = Array.from({ length: 20 }, (_, i) => ({ time: "10:00", question: `Q${i}?`, answer: "A" }));
+  it("allows at most 30 of each, and counts the rest as dropped", () => {
+    const many = Array.from({ length: 40 }, (_, i) => ({ time: "10:00", question: `Q${i}?`, answer: "A" }));
     const n = normalizeNurseReported({ answered: many, skipped: many.map((m) => ({ question: m.question })) });
     expect(n.answered).toHaveLength(MAX_ENTRIES);
     expect(n.skipped).toHaveLength(MAX_ENTRIES);
-    expect(n.dropped).toBe(16);
+    expect(n.dropped).toBe(2 * (40 - MAX_ENTRIES));
   });
 
   it("copes with nothing, or nonsense", () => {
@@ -493,11 +493,11 @@ describe("in the planner", () => {
 
   it("is wired: cards start with every way of loading a record, feed the plan, and reset with the patient", () => {
     expect(src).toContain("loadAssessment(patientId, extracted);");
-    expect(src).toContain("nurseReported: toPlanPayload(patient.assessment),");
+    expect(src).toContain("nurseReported: reportedAll(patient),");
     expect(src).toContain("disabled={patient.isGeneratingPlan || !canGeneratePlan(patient.assessment) || patient.nurseQueries.length > MAX_NOTES_CHARS}");
     expect(src).toContain('p.assessment?.status === "loading"');
-    expect(src).toContain("assessment: undefined, diagnoses: undefined, fileName");
-    expect(src).toContain("plan: null, flags: null, assessment: undefined, diagnoses: undefined,\n      checkedItems: new Set(), continuityNote: null,");
+    expect(src).toContain("assessment: undefined, followUp: undefined, diagnoses: undefined, fileName");
+    expect(src).toContain("plan: null, flags: null, assessment: undefined, followUp: undefined, diagnoses: undefined,\n      checkedItems: new Set(), continuityNote: null,");
     expect(src).toContain("onRetry={() => onLoadAssessment(patient.id, patient.extracted)}");
     expect(src).toContain("nurseReported: patient.plan.nurseReported,");
     expect(src).toContain("onLoadAssessment={loadAssessment}");

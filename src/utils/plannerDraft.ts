@@ -71,9 +71,11 @@ export function restorePlannerDraft(raw: string | null): RestoredPlannerDraft | 
     seen.add(p.id);
     const assessment = settleAfterRestore(p.assessment);
     const diagnoses = settleDiagnosesAfterRestore(p.diagnoses);
+    const followUp = settleAfterRestore(p.followUp);
     patients.push({
       ...p,
       assessment,
+      followUp,
       diagnoses,
       checkedItems: new Set<number>(Array.isArray(p.checkedItems) ? p.checkedItems.filter((n: unknown) => Number.isInteger(n)) : []),
       isExtracting: false,

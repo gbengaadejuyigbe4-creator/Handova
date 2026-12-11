@@ -36,8 +36,14 @@ export function hasNumberUnit(text) {
   return typeof text === "string" && NUMBER_UNIT.test(text);
 }
 
+// "the start of the shift" is a time, not an instruction to start a treatment.
+const TIME_PHRASE = /\b(?:the )?(?:start|beginning) of (?:the |this |her |his )?(?:shift|day|night|admission|stay)\b/gi;
+
 export function isSafeAssessmentText(text) {
-  return typeof text === "string" && !COMPARISON.test(text) && !NUMBER_UNIT.test(text) && !RANGE_WORDS.test(text) && !INSTRUCTIONS.test(text);
+  return (
+    typeof text === "string" && !COMPARISON.test(text) && !NUMBER_UNIT.test(text) && !RANGE_WORDS.test(text) &&
+    !INSTRUCTIONS.test(text.replace(TIME_PHRASE, ""))
+  );
 }
 
 /** Keeps only safe, well-formed questions. Returns them numbered, and how many were dropped. */

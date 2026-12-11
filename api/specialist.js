@@ -14,6 +14,7 @@ import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_g
 import { buildSnapshot, selectLenses, buildPrompt, normalizeSpecialistResult } from "./_specialist.js";
 import { guard, patientRoute } from "./_auth.js";
 import { limitRecord } from "./_recordLimit.js";
+import { normalizeNurseReported, normalizeUpdates, MAX_NOTES_CHARS } from "./_nurseReported.js";
 
 const send = (res, status, body) => {
   res.writeHead(status, { "Content-Type": "application/json", ...corsHeaders });
@@ -46,8 +47,19 @@ export default async function handler(req, res) {
     return send(res, 400, { error: "Missing patient record." });
   }
 
+  // The nurse's own words reach the doctor's view, but clearly labelled as nurse-reported.
+  const nurseNotes = typeof body.nurseNotes === "string" ? body.nurseNotes : "";
+  if (nurseNotes.length > MAX_NOTES_CHARS) {
+    return send(res, 400, { error: `Your notes are longer than ${MAX_NOTES_CHARS} characters. Shorten them and try again.` });
+  }
+  const nurseReported = normalizeNurseReported(body.nurseReported);
+  const updates = normalizeUpdates(body.updates);
+
   try {
     const snapshot = buildSnapshot({
+      nurseReported,
+      nurseNotes,
+      updates: updates.items,
       extracted,
       summary: body.summary,
       unreviewedResults: body.unreviewedResults,
@@ -62,6 +74,14 @@ export default async function handler(req, res) {
     const result = normalizeSpecialistResult(extractJson(text), snapshot, lenses);
 
     // The snapshot is returned so a screen can show the evidence each citation points to.
+    // What the review was based on, so the screen can say so and notice when something new is added.
+    result.meta.nurseInput = {
+      answered: nurseReported.answered.length,
+      notAssessed: snapshot.notAssessed.length,
+      updates: updates.items.length,
+      notes: nurseNotes.trim().length > 0,
+      dropped: nurseReported.dropped + updates.dropped,
+    };
     return send(res, 200, { ...result, snapshot: { facts: snapshot.facts, lines: snapshot.lines } });
   } catch (err) {
     console.error("[specialist] failed:", err?.message);

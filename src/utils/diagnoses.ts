@@ -15,6 +15,8 @@ export interface DiagnosisEvidence {
 export interface NursingDiagnosis {
   id: string;
   diagnosis: string;
+  /** "risk" for a "Risk for ..." diagnosis (its points are risk factors), otherwise "actual". Set by the server. */
+  kind?: "risk" | "actual";
   relatedTo: string;
   evidence: DiagnosisEvidence[];
   goal: string;
