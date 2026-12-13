@@ -21,6 +21,7 @@
 
 import { findUngroundedNumbers } from "./_flagSafety.js";
 import { isSafeAssessmentText } from "./_assessmentSafety.js";
+import { compareVitals, collectStrings, findUnreconciled, vitalsBlock } from "./_vitalsCompare.js";
 
 export const SPECIALIST_DISCLAIMER =
   "AI-generated suggestion for the responsible clinician's consideration. " +
@@ -139,7 +140,10 @@ export function buildSnapshot(input = {}) {
   const recordText = [...facts.map((f) => f.value), ...lines.map((l) => l.text)].join("\n");
   const answeredQuestions = (Array.isArray(nurseReported?.answered) ? nurseReported.answered : []).map((a) => clean(a.question)).filter(Boolean);
 
-  return { facts, lines, ids, coverageIds, recordText, notAssessed, answeredQuestions };
+  // The record's vitals beside what the nurse reported, worked out by code.
+  const vitalCompare = compareVitals(extracted.vitals, nurseReported?.answered);
+
+  return { facts, lines, ids, coverageIds, recordText, notAssessed, answeredQuestions, vitalCompare };
 }
 
 // ---------------------------------------------------------------------------------
@@ -200,7 +204,7 @@ ${facts}
 
 RECORD LINES:
 ${lines}
-${notAssessedBlock}
+${notAssessedBlock}${vitalsBlock(snapshot.vitalCompare)}
 WRITE ONE PERSPECTIVE FOR EACH OF THESE SPECIALTY LENSES (use the key exactly):
 ${lensList}
 
@@ -236,6 +240,12 @@ RULES:
 15. Requests only ask WHAT to check or report. Never say what a value means. No normal ranges, targets, thresholds, doses, or instructions to give, start, stop or change anything
 16. Do NOT ask again what the nurse already reported (facts labelled Nurse-reported). You may ask again about items under NOT ASSESSED
 
+17. VITALS THAT DIFFER: for every vital marked DIFFER, write BOTH numbers and say where each came from ("the record shows ...", "the nurse reported ... at ..."). Never present either one as the current value, and never quote only the record's number for it. Do not call a vital raised, low or abnormal from numbers that differ
+
+18. PLAN REVIEW: read the DOCTOR'S PLAN and MEDICATIONS facts and list up to 6 points about the documented plan of management. "gap" = something in the record that may need a plan entry but has none documented. "conflict" = two documented things that appear to conflict (cite both). "unclear" = a documented plan entry that lacks a detail the record leaves out (for example no dose, route or timing). Write each as a suggestion or a question for the doctor ("Consider confirming whether ..."), never as an order
+19. The plan review is about the DOCUMENTED plan only. "Not documented" never means "not planned". Cite the facts for every point. A "conflict" or "unclear" point must set "planRef" to the plan or medication fact it is about. A nurse report can support a "gap" but is never the plan itself
+20. Review the doctor's plan only. Do not review or mention any nursing care plan
+
 OUTPUT: valid JSON only, no markdown, in exactly this shape:
 {
   "perspectives": [
@@ -262,7 +272,8 @@ OUTPUT: valid JSON only, no markdown, in exactly this shape:
       "limitations": ["..."]
     }
   ],
-  "requests": [{"kind": "assessment | review", "question": "one question ending with ?", "why": "why it matters for this patient", "basis": ["F1"]}]
+  "requests": [{"kind": "assessment | review", "question": "one question ending with ?", "why": "why it matters for this patient", "basis": ["F1"]}],
+  "planReview": [{"kind": "gap | conflict | unclear", "text": "a suggestion or question for the doctor", "basis": ["F1"], "planRef": "F2"}]
 }`;
 }
 
@@ -276,6 +287,8 @@ const ORDER_PHRASE = /\b(?:you must|must be (?:given|started|stopped|done)|shoul
 
 /** True if the text reads as an order or command rather than a suggestion. */
 export const MAX_REQUESTS = 6;
+export const MAX_PLAN_REVIEW = 6;
+const PLAN_REVIEW_KINDS = ["gap", "conflict", "unclear"];
 
 // A request asks the nurse for a finding. "Should ...?" asks for a decision, which is the doctor's.
 const DECISION_QUESTION = /^\s*(?:should|would|could|shall|do you think|do you recommend|is it advisable)\b/i;
@@ -398,12 +411,47 @@ function cleanRequests(raw, snapshot, counters) {
   return out;
 }
 
+/**
+ * Points about the doctor's DOCUMENTED plan. Each must be a gap, a conflict or an unclear entry, must cite real
+ * facts, must not read as an order, and (for a conflict or an unclear entry) must name the plan or medication
+ * fact it is about. A conflict must cite two different facts. Judged from the record only.
+ */
+function cleanPlanReview(raw, snapshot, counters) {
+  const { ids, recordText, coverageIds } = snapshot;
+  const seen = new Set();
+  const out = [];
+  for (const r of asArray(raw)) {
+    const kind = clean(r?.kind);
+    const text = clean(r?.text);
+    const basis = cleanBasis(r?.basis, ids, counters);
+    const planRef = coverageIds.has(clean(r?.planRef)) ? clean(r.planRef) : "";
+    if (planRef && !basis.includes(planRef)) basis.push(planRef);
+    const key = text.toLowerCase();
+    // Anything worded as an order is counted with the other removed orders, so the screen reports it.
+    if (isOrderLikeWording(text)) counters.orderLikeItems += 1;
+    const ok =
+      PLAN_REVIEW_KINDS.includes(kind) && text.length >= 10 && text.length <= 300 &&
+      !isOrderLikeWording(text) && !seen.has(key) &&
+      basis.length >= 1 &&
+      (kind === "gap" || planRef !== "") &&
+      (kind !== "conflict" || basis.length >= 2);
+    if (!ok || out.length >= MAX_PLAN_REVIEW) { counters.droppedPlanReview += 1; continue; }
+    seen.add(key);
+    const point = { id: `p${out.length + 1}`, kind, text, basis };
+    if (planRef) point.planRef = planRef;
+    const unverified = findUngroundedNumbers(text, recordText);
+    if (unverified.length > 0) point.unverifiedNumbers = unverified;
+    out.push(point);
+  }
+  return out;
+}
+
 export function normalizeSpecialistResult(raw, snapshot, lenses, now = new Date()) {
   if (!raw || typeof raw !== "object" || !Array.isArray(raw.perspectives)) {
     throw new Error("AI returned perspectives in an unexpected format.");
   }
 
-  const counters = { invalidCitations: 0, orderLikeItems: 0, invalidGaps: 0, droppedPerspectives: 0, coverageDowngraded: 0, droppedRequests: 0 };
+  const counters = { invalidCitations: 0, orderLikeItems: 0, invalidGaps: 0, droppedPerspectives: 0, coverageDowngraded: 0, droppedRequests: 0, droppedPlanReview: 0 };
   const allowed = new Map(lenses.map((l) => [l.key, l]));
   const seen = new Set();
   const perspectives = [];
@@ -453,10 +501,12 @@ export function normalizeSpecialistResult(raw, snapshot, lenses, now = new Date(
 
   // Questions for the nurse. Checked after the perspectives so the counters above stay together.
   const requests = cleanRequests(raw.requests, snapshot, counters);
+  const planReview = cleanPlanReview(raw.planReview, snapshot, counters);
 
   return {
     perspectives,
     requests,
+    planReview,
     notice: SPECIALIST_NOTICE,
     disclaimer: SPECIALIST_DISCLAIMER,
     meta: {
@@ -466,6 +516,9 @@ export function normalizeSpecialistResult(raw, snapshot, lenses, now = new Date(
       recordLineCount: snapshot.lines.length,
       removed: counters,
       patientNameSent: false,
+      // Record vs nurse-reported vitals, worked out by code, and any that the AI text quotes from the record alone.
+      vitalCompare: snapshot.vitalCompare || [],
+      unreconciled: findUnreconciled(collectStrings(perspectives), snapshot.vitalCompare || []),
     },
   };
 }
