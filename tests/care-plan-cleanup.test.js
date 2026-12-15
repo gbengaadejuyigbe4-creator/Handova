@@ -296,7 +296,7 @@ describe("the screen", () => {
     const src = readFileSync("src/components/ShiftPlanner.tsx", "utf8");
     expect(src).toContain("carryOverTicks(patient.plan, patient.checkedItems, (data as ShiftPlan).plan || [])");
     expect(src).toContain("carryOverTicks(patient.plan, patient.checkedItems, revisedPlan.plan || [])");
-    expect(src).toContain("plan: patient.plan,\n        checkedItems: patient.checkedItems,\n        planError:");
+    expect(src).toMatch(/plan: patient\.plan,\s+checkedItems: patient\.checkedItems,\s+(?:\/\/[^\n]*\n\s+)?planError:/);
     expect(src).not.toMatch(/isGeneratingPlan: true, planError: "", plan: null, checkedItems: new Set\(\)/);
     expect(src).not.toMatch(/updateHistory: \[\.\.\.\(patient\.updateHistory \|\| \[\]\), newUpdate\],\n\s+checkedItems: new Set\(\),/);
   });

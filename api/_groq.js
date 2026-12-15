@@ -99,6 +99,19 @@ function isModelGone(status, err) {
  * @param {object} opts - { temperature, maxOutputTokens, retries }
  * @returns {Promise<string>} - raw text response
  */
+/**
+ * Groq's own explanation for a refusal (which limit, how much was used), cleaned so it can be shown.
+ * It holds limits and model names only, never patient data. The organisation id is removed.
+ */
+export function cleanLimitMessage(message) {
+  return String(message ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/ in organization `[^`]*`/gi, "")
+    .replace(/\borg_[A-Za-z0-9]+/g, "")
+    .trim()
+    .slice(0, 260);
+}
+
 export async function gemini(prompt, { temperature = 0.2, maxOutputTokens = 2000, retries = 3 } = {}) {
   const key = process.env.GROQ_API_KEY;
   if (!key) throw new Error("GROQ_API_KEY environment variable is not set.");
@@ -106,6 +119,8 @@ export async function gemini(prompt, { temperature = 0.2, maxOutputTokens = 2000
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const triedModels = new Set();
   let lastError = null;
+  // Why each model refused, so the message can say which limit was hit instead of a vague "busy".
+  const refusals = new Map();
 
   // Extra attempts so skipping retired models doesn't eat the retry budget
   for (let attempt = 0; attempt <= retries + MODELS.length; attempt++) {
@@ -142,7 +157,9 @@ export async function gemini(prompt, { temperature = 0.2, maxOutputTokens = 2000
       const retryAfter = parseInt(res.headers.get("retry-after") || "8", 10);
       console.log(`[Groq] ${model.id} rate limited — cooling down ${retryAfter}s, rotating model`);
       modelCooldowns.set(model.id, Date.now() + retryAfter * 1000);
-      lastError = new Error("All Groq models are rate-limited. Please wait a moment and try again.");
+      const body429 = await res.json().catch(() => ({}));
+      refusals.set(model.id, cleanLimitMessage(body429?.error?.message));
+      lastError = new Error("All AI models are rate-limited. Please wait a moment and try again.");
       continue;
     }
 
@@ -175,6 +192,10 @@ export async function gemini(prompt, { temperature = 0.2, maxOutputTokens = 2000
     return text;
   }
 
+  if (refusals.size > 0 && lastError && /rate-limited/.test(lastError.message)) {
+    const why = [...refusals].map(([id, m]) => `${id}: ${m || "no reason given"}`).join(" | ");
+    throw new Error(`All AI models are rate-limited. Groq says: ${why}`);
+  }
   throw lastError || new Error("Groq request failed.");
 }
 

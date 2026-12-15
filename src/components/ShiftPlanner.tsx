@@ -649,9 +649,6 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
     const patient = patients.find(p => p.id === patientId);
     if (!patient?.extracted) return;
 
-    // The diagnoses are drafted at the same time as the plan.
-    loadDiagnoses(patientId, patient);
-
     // The old plan and its ticks stay in `patient` (this call's copy) until the new plan is ready, so a failure loses nothing.
     updatePatient(patientId, { isGeneratingPlan: true, planError: "", plan: null });
 
@@ -682,6 +679,9 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
       const plan: ShiftPlan = { ...(data as ShiftPlan), completedEarlier: carried.completedEarlier };
       updatePatient(patientId, { plan, checkedItems: carried.checked });
 
+      // The nursing diagnoses are drafted once the plan is in, so fewer AI calls run at the same moment.
+      loadDiagnoses(patientId, patient);
+
       // Auto-save to planner history
       savePlannerEntry({
         patientName: patient.extracted.extracted?.name || "Unknown",
@@ -697,7 +697,8 @@ export default function ShiftPlanner({ settings }: ShiftPlannerProps) {
       updatePatient(patientId, {
         plan: patient.plan,
         checkedItems: patient.checkedItems,
-        planError: err instanceof Error ? err.message : "Plan generation failed.",
+        // The screen already says "Plan generation failed", so the repeat is removed from the message.
+        planError: (err instanceof Error ? err.message : "Plan generation failed.").replace(/^Plan generation failed:\s*/i, ""),
       });
     } finally {
       updatePatient(patientId, { isGeneratingPlan: false });
