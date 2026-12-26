@@ -18,7 +18,8 @@ import pdfParse from "pdf-parse/lib/pdf-parse.js";
 import { gemini, extractJson, corsHeaders, getRealIP, isRateLimited } from "./_groq.js";
 import { guard, patientRoute } from "./_auth.js";
 import { buildIdentityContext, checkPatientName } from "./_patientIdentity.js";
-import { buildRecord } from "./_record.js";
+import { buildRecord, detectDateOrder } from "./_record.js";
+import { readLabs, labsForPrompt, labsForClient } from "./_labs.js";
 
 
 function resolveSurgicalShorthand(allLines) {
@@ -116,8 +117,14 @@ function extractPrimaryDiagnosis(allLines) {
   return [...new Set(allDiagLines)].slice(0, 20).join("\n");
 }
 
+// The reader keeps the first 18,000 characters and at most 80 matching lines of the record for the
+// "recent entries" part. That is a limit, so it is counted and reported (never silent).
+const READ_CHAR_LIMIT = 18000;
+const READ_LINE_LIMIT = 80;
+
 function getRecentClinicalEntries(rawText) {
-  const recentText = rawText.length > 18000 ? rawText.slice(0, 18000) : rawText;
+  const rawChars = rawText.length;
+  const recentText = rawChars > READ_CHAR_LIMIT ? rawText.slice(0, READ_CHAR_LIMIT) : rawText;
   const lines = recentText.split("\n").map(l => l.trim()).filter(l => l.length > 2);
 
   let inLabBlock = false;
@@ -133,26 +140,43 @@ function getRecentClinicalEntries(rawText) {
     taggedLines.push(inLabBlock ? `[LAB] ${line}` : line);
   }
 
-  const medicalKeywords = /plan|dx[\-\u2013]|diagnosis|impression|ass:|ass;|ass\-|assessment|result|lab|fbc|pcv|wbc|haemoglobin|\bhb\b|malaria|vital|bp[:\-]|pulse|temp|spo2|resp|treatment|admission|discharge|prescription|administered|iv |tab |cap |inj |mg\b|ml\b|mmol|mmhg|ward|bed|transfer|referral|review|complaint|finding|abnormal|positive|negative|pending|investigation|consult|fluid|infusion|transfusion|oxygen|urinalysis|xray|scan|ecg|\[lab\]/i;
+  // Vital sign abbreviations (PR, RR, SP02 written with a zero) and common lab names are matched too,
+  // so those lines are no longer dropped.
+  const medicalKeywords = /plan|dx[\-\u2013]|diagnosis|impression|ass:|ass;|ass\-|assessment|result|lab|fbc|pcv|wbc|haemoglobin|\bhb\b|malaria|vital|bp[:\-]|pulse|temp|spo2|sp[o0]\s*2|\brr\s*[:\-=]?\s*\d|\bpr\s*[:\-=]?\s*\d|\brbs\b|bpm|cpm|resp|treatment|admission|discharge|prescription|administered|iv |tab |cap |inj |mg\b|ml\b|mmol|mmhg|ward|bed|transfer|referral|review|complaint|finding|abnormal|positive|negative|pending|investigation|consult|fluid|infusion|transfusion|oxygen|urinalysis|xray|scan|ecg|creatinine|egfr|chloride|bilirubin|\balt\b|\bast\b|glucose|\binr\b|platelet|albumin|protein|urea|sodium|potassium|\[lab\]/i;
   const dateTimePattern = /\b(mon|tue|wed|thu|fri|sat|sun)\b|\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{1,2}:\d{2}\s*(am|pm)/i;
 
-  return taggedLines
-    .filter(line => medicalKeywords.test(line) || dateTimePattern.test(line))
-    .slice(0, 80)
-    .join("\n");
+  const matched = taggedLines.filter(line => medicalKeywords.test(line) || dateTimePattern.test(line));
+  const kept = matched.slice(0, READ_LINE_LIMIT);
+  const charsCut = Math.max(0, rawChars - READ_CHAR_LIMIT);
+  const linesDropped = Math.max(0, matched.length - kept.length);
+  const stats = {
+    rawChars,
+    charsUsed: Math.min(rawChars, READ_CHAR_LIMIT),
+    charsCut,
+    linesMatched: matched.length,
+    linesKept: kept.length,
+    linesDropped,
+    cut: charsCut > 0 || linesDropped > 0,
+  };
+  return { text: kept.join("\n"), stats };
 }
 
-function buildFullClinicalContext(rawText) {
+function buildFullClinicalContext(rawText, labs = []) {
   const allLines = rawText.split("\n").map(l => l.trim()).filter(l => l.length > 2);
 
   const primaryDiagBlock = extractPrimaryDiagnosis(allLines);
   const timeline = buildClinicalTimeline(allLines);
   const { surgeryName, dpoDay } = resolveSurgicalShorthand(allLines);
   const prognosisTrend = detectPrognosisTrend(allLines);
-  const recentEntries = getRecentClinicalEntries(rawText);
+  const { text: recentEntries, stats: reading } = getRecentClinicalEntries(rawText);
 
   // The patient's name must never depend on the keyword filter below, so it gets its own block.
   let context = "";
+
+  // Lab results come FIRST. The routes that read this text cut it from the END when it is long,
+  // so the labs, which are read from the whole record, are the last thing that can be lost.
+  const labBlock = labsForPrompt(labs);
+  if (labBlock) context += labBlock;
 
   if (timeline) {
     context += `[CLINICAL TIMELINE from day 1]:\n${timeline}\n---\n`;
@@ -171,7 +195,7 @@ function buildFullClinicalContext(rawText) {
 
   // The identity block goes to the extraction prompt only. It is kept out of the text returned to the
   // app (filteredText), which is reused by other AI routes and must not carry header details.
-  return { context, promptContext: buildIdentityContext(rawText) + context, prognosisTrend, surgeryName, dpoDay };
+  return { context, promptContext: buildIdentityContext(rawText) + context, prognosisTrend, surgeryName, dpoDay, reading };
 }
 
 function buildExtractionPrompt(promptContext, prognosisTrend, surgeryName) {
@@ -441,7 +465,12 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
 
     console.log(`[Handova EMR v12.5] ${rawText.length} chars extracted — running full clinical scan`);
 
-    const { context, promptContext, prognosisTrend, surgeryName, dpoDay } = buildFullClinicalContext(rawText);
+    // Labs are read from the whole record (not the cut text), by code, with no AI.
+    const evidence = detectDateOrder(rawText);
+    const labOrder = evidence.order === "unknown" ? "dmy" : evidence.order === "mixed" ? "strict" : evidence.order;
+    const { labs, coverage: labsCoverage } = readLabs(rawText, { dateOrder: labOrder });
+
+    const { context, promptContext, prognosisTrend, surgeryName, dpoDay, reading } = buildFullClinicalContext(rawText, labs);
 
     console.log(`[Handova EMR v12.5] Context built — trend: ${prognosisTrend}, surgery: ${surgeryName || "none"}`);
 
@@ -472,6 +501,10 @@ OUTPUT valid JSON only — no markdown, no preamble, no thinking block:
       dpoDay,
       // Time-stamped observations read from the FULL record (not the 80-line summary above).
       record: buildRecord(rawText),
+      // Lab results read from the FULL record, exactly as printed, and how much of the record was cut.
+      labs: labsForClient(labs),
+      labsCoverage,
+      reading,
     }));
 
   } catch (err) {

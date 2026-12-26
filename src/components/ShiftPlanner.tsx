@@ -34,6 +34,7 @@ import {
 import { SHOW_AI_RATINGS } from "../utils/flagDisplay";
 import { extractFromEmrPdf } from "../utils/emrExtract";
 import SpecialistSection from "./SpecialistSection";
+import { LabResultsPanel } from "./LabResults";
 import TranscriptNotes from "./TranscriptNotes";
 import { useVoiceInput } from "../hooks/useVoiceInput";
 import { Minus, TrendingDown, TrendingUp } from "lucide-react";
@@ -1260,6 +1261,11 @@ function PatientCard({
                 <X size={13} />
               </button>
             </div>
+          )}
+
+          {/* The lab results the app read, and a warning when the record was cut */}
+          {patient.extracted && !patient.isExtracting && (
+            <LabResultsPanel labs={patient.extracted.labs} coverage={patient.extracted.labsCoverage} reading={patient.extracted.reading} />
           )}
 
           {/* The AI read only part of a long record */}

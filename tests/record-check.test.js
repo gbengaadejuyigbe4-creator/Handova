@@ -54,3 +54,21 @@ describe("record-check layout view", () => {
     expect(printed).not.toMatch(/Ngozi|Testpatient|Paracetamol|Adewale|Fakedoctor/);
   });
 });
+
+describe("record-check lab report", () => {
+  const text = [
+    "Some other line 4.5 mmol/L", // outside any lab card, so it cannot be paired and must be counted
+    "LabThu, Dec 17, 2026, 11:27 AM", "Creatinine", "184.9 \u00b5mol/L", "62 - 115", "EUCR", "Pending",
+  ].join("\n");
+
+  it("counts the labs it read and the lines that look like labs but were not read", () => {
+    const { labs } = checkText(text);
+    expect(labs).toMatchObject({ read: 2, pending: 1, withPrintedRange: 1, cards: 1, labLikeLinesNotRead: 1 });
+  });
+
+  it("prints only the shape of a lab line it could not read, never a test name or a value", () => {
+    const printed = JSON.stringify(checkText(text));
+    expect(printed).not.toMatch(/Creatinine|EUCR|184|4\.5|Some other/);
+    expect(checkText(text).labs.shapesOfLabLinesNotRead).toEqual(["Xxxx xxxx xxxx 9.9 xxxx/X"]);
+  });
+});

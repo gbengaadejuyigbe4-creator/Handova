@@ -116,3 +116,101 @@ describe("extract-emr: PDF path", () => {
     expect(res.json.error).toMatch(/unreadable data/);
   });
 });
+
+describe("extract-emr: lab results", () => {
+  it("reads every lab from a lab-card PDF and returns it with its date, unit and printed range", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs.pdf"));
+    expect(res.statusCode).toBe(200);
+    const labs = res.json.labs;
+    expect(labs).toHaveLength(8);
+    const cr = labs.find((l) => l.test === "Creatinine");
+    expect(cr).toMatchObject({ value: "184.9", printedRange: "62 - 115", at: { date: "2026-12-17", time: "11:27" } });
+    expect(cr.unit).toMatch(/^[\u00b5\u03bc]mol\/L$/); // the PDF reader returns the Greek mu; either is copied as it came
+    expect(labs.find((l) => l.test === "EUCR").status).toBe("pending");
+    expect(labs.find((l) => l.test === "Albumin").at.time).toBe("11:24");
+    expect(JSON.stringify(labs)).not.toMatch(/FAKENURSE/);
+    expect(res.json.labsCoverage).toMatchObject({ cards: 2, results: 7, pending: 1, labLikeLinesNotRead: 0 });
+  });
+
+  it("puts the labs FIRST in the text every AI route reads", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs.pdf"));
+    expect(res.json.filteredText.startsWith("[LAB RESULTS read from the record")).toBe(true);
+    expect(res.json.filteredText).toMatch(/Creatinine: 184\.9 [\u00b5\u03bc]mol\/L \| reference range printed by the lab: 62 - 115/);
+    expect(res.json.filteredText).toContain("EUCR: Pending (no result yet)");
+  });
+
+  it("gives the labs to the extraction AI too", async () => {
+    const { calls } = mockGroq({}, ok(GOOD_AI_REPLY));
+    await run(pdfBody("labs.pdf"));
+    expect(calls[0].messages[0].content).toContain("Direct Bilirubin: 2.48 mg/dL");
+  });
+
+  it("reads the vitals that are printed with the unit stuck on", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs.pdf"));
+    const vitals = res.json.record.observations.filter((o) => o.kind === "vital");
+    expect(vitals.find((o) => o.label === "bp").value).toBe("120/80");
+    expect(vitals.find((o) => o.label === "spo2").value).toBe("97");
+    expect(res.json.record.coverage.vitalLinesUnread).toBe(0);
+  });
+
+  it("keeps the vital lines that the old keyword filter dropped (PR, RR, SP02)", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs.pdf"));
+    expect(res.json.filteredText).toMatch(/SP02: 97%/);
+    expect(res.json.filteredText).toMatch(/RR: 22cpm/);
+    expect(res.json.filteredText).toMatch(/PR:88bpm/);
+  });
+
+  it("reports how much of the record the reader cut, and says no cut for a short record", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs.pdf"));
+    expect(res.json.reading).toMatchObject({ cut: false, charsCut: 0, linesDropped: 0 });
+    expect(res.json.reading.rawChars).toBeGreaterThan(200);
+  });
+
+  it("announces a cut, and still reads a lab that sits past the cut", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("long.pdf"));
+    expect(res.statusCode).toBe(200);
+    // the summary text was cut, and the response says so
+    expect(res.json.reading.cut).toBe(true);
+    expect(res.json.reading.rawChars).toBeGreaterThan(18000);
+    expect(res.json.reading.charsCut).toBeGreaterThan(0);
+    expect(res.json.reading.linesDropped).toBeGreaterThan(0);
+    expect(res.json.reading.linesKept).toBe(80);
+    // the lab is at the very end of the record, past the cut, and is still read, from the whole record
+    expect(res.json.labs).toHaveLength(1);
+    expect(res.json.labs[0]).toMatchObject({ test: "Creatinine", value: "184.9", printedRange: "62 - 115" });
+    expect(res.json.filteredText.startsWith("[LAB RESULTS read from the record")).toBe(true);
+  });
+
+  it("keeps bare vital lines (PR, RR, SP02, RBS with no unit) that the old keyword filter dropped", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("vitals-bare.pdf"));
+    for (const line of ["PR: 88", "RR: 22", "SP02: 97", "RBS: 6.1"]) expect(res.json.filteredText).toContain(line);
+  });
+
+  it("reads a numeric lab date the way the record writes dates (month first here)", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("labs-numeric.pdf"));
+    expect(res.json.labs).toHaveLength(1);
+    expect(res.json.labs[0]).toMatchObject({ test: "Urea", at: { date: "2026-03-04", time: "09:15" } });
+  });
+
+  it("sends no labs for typed text", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run({ rawText: "Synthetic note: admitted with fever, creatinine 184.9 umol/L, started on IV artesunate." });
+    expect(res.json.labs).toBeUndefined();
+  });
+
+  it("finds no labs in a PDF with no lab card and reports zero, not a failure", async () => {
+    mockGroq({}, ok(GOOD_AI_REPLY));
+    const res = await run(pdfBody("improving.pdf"));
+    expect(res.statusCode).toBe(200);
+    expect(res.json.labs).toEqual([]);
+    expect(res.json.filteredText).not.toContain("[LAB RESULTS");
+  });
+});

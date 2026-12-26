@@ -336,3 +336,38 @@ describe("the app side", () => {
     });
   });
 });
+
+describe("vitals the hospital export prints with the unit glued on", () => {
+  const text = ["vitalsigns", "12/03/26 08:15 am", "BP: 120/80mmHg", "PR:88bpm", "SP02: 97%", "TEMP: 37.1", "RR: 22cpm"].join("\n");
+  const { observations, coverage } = buildRecord(text);
+  const get = (label) => observations.find((o) => o.label === label);
+
+  it("reads blood pressure when mmHg is stuck to the number", () => {
+    expect(get("bp")).toMatchObject({ value: "120/80", unit: "mmHg" });
+  });
+
+  it("reads SpO2 when it is written with a zero (SP02)", () => {
+    expect(get("spo2")).toMatchObject({ value: "97", unit: "%" });
+  });
+
+  it("still reads pulse, temperature and respiratory rate", () => {
+    expect(get("pulse").value).toBe("88");
+    expect(get("temp").value).toBe("37.1");
+    expect(get("respRate").value).toBe("22");
+  });
+
+  it("leaves no vital line unread", () => {
+    expect(coverage.vitalLinesSeen).toBe(5);
+    expect(coverage.vitalLinesUnread).toBe(0);
+  });
+
+  it("still reads SpO2 written the usual way, and a spaced unit", () => {
+    const again = buildRecord("SpO2: 95%\nBP: 130/85 mmHg").observations;
+    expect(again.find((o) => o.label === "spo2").value).toBe("95");
+    expect(again.find((o) => o.label === "bp").value).toBe("130/85");
+  });
+
+  it("does not read a blood pressure that runs on into more digits", () => {
+    expect(buildRecord("BP: 120/8001").observations.find((o) => o.label === "bp")).toBeUndefined();
+  });
+});

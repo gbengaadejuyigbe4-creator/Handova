@@ -18,7 +18,7 @@
  * Author: Gbenga Adejuyigbe, RN, BNSc
  */
 
-import type { Patient, PatientRecord } from "../types";
+import type { LabResult, LabsCoverage, Patient, PatientRecord, ReadingCoverage } from "../types";
 import { apiFetch } from "../auth/apiFetch";
 
 // Robust JSON parser — handles thinking blocks, markdown fences, and preamble text
@@ -47,6 +47,25 @@ export interface EmrExtractResult {
   summary: string;
   emrClinicalText: string;  // The filtered clinical text — used in AI note generation
   record?: PatientRecord;   // Time-stamped readings from the full record; absent if the server did not send one
+  labs?: LabResult[];       // Lab results read from the full record, as printed; absent for typed text
+  labsCoverage?: LabsCoverage;
+  reading?: ReadingCoverage; // How much of the record was cut before the summary text was built
+}
+
+/** Accepts the server's lab list only if it has the expected shape. Anything else is dropped, never repaired. */
+export function readLabsPayload(raw: unknown): LabResult[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.filter((l): l is LabResult => !!l && typeof l === "object" && typeof (l as LabResult).test === "string" && typeof (l as LabResult).value === "string");
+}
+
+export function readLabsCoverage(raw: unknown): LabsCoverage | undefined {
+  const c = raw as LabsCoverage | undefined;
+  return c && typeof c === "object" && typeof c.results === "number" ? c : undefined;
+}
+
+export function readReadingCoverage(raw: unknown): ReadingCoverage | undefined {
+  const c = raw as ReadingCoverage | undefined;
+  return c && typeof c === "object" && typeof c.rawChars === "number" && typeof c.cut === "boolean" ? c : undefined;
 }
 
 /** Accepts the server's record only if it has the expected shape. Anything else is dropped, never repaired. */
@@ -185,6 +204,9 @@ export async function extractFromEmrPdf(file: File): Promise<EmrExtractResult> {
   return {
     emrClinicalText,
     record: readRecord(data.record),
+    labs: readLabsPayload(data.labs),
+    labsCoverage: readLabsCoverage(data.labsCoverage),
+    reading: readReadingCoverage(data.reading),
     extracted: {
       name: (parsed.name as string) || "",
       age: (parsed.age as string) || "",
@@ -278,6 +300,9 @@ export async function extractFromImages(files: File[]): Promise<EmrExtractResult
   return {
     emrClinicalText,
     record: readRecord(data.record),
+    labs: readLabsPayload(data.labs),
+    labsCoverage: readLabsCoverage(data.labsCoverage),
+    reading: readReadingCoverage(data.reading),
     extracted: {
       name: (parsed.name as string) || "",
       age: (parsed.age as string) || "",

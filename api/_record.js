@@ -151,7 +151,7 @@ export function findTime(line) {
 const VITAL_PATTERNS = [
   {
     label: "bp",
-    re: /\b(?:bp|b\.p\.?|blood\s*pressure)\s*[:\-=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})\b(?:\s*(mm\s?hg))?/i,
+    re: /\b(?:bp|b\.p\.?|blood\s*pressure)\s*[:\-=]?\s*(\d{2,3})\s*\/\s*(\d{2,3})(?!\d)(?:\s*(mm\s?hg))?/i,
     read: (m) => {
       const s = Number(m[1]);
       const d = Number(m[2]);
@@ -179,7 +179,7 @@ const VITAL_PATTERNS = [
   },
   {
     label: "spo2",
-    re: /\b(?:spo\s*2|sp\s*o2|o2\s*sat(?:uration)?|oxygen\s*saturation|sats?)\s*[:\-=]?\s*(\d{2,3})\s*%?/i,
+    re: /\b(?:sp\s*[o0]\s*2|o2\s*sat(?:uration)?|oxygen\s*saturation|sats?)\s*[:\-=]?\s*(\d{2,3})\s*%?/i,
     read: (m) => {
       const n = Number(m[1]);
       if (n < 50 || n > 100) return null;
@@ -207,7 +207,7 @@ const VITAL_PATTERNS = [
 ];
 
 // A line that talks about a vital sign at all, used to count what was NOT read.
-const VITAL_WORD = /\b(?:bp|b\.p\.?|blood\s*pressure|pulse|heart\s*rate|temp(?:erature)?|spo\s*2|sp\s*o2|o2\s*sat|sats?|rr|resp(?:iratory)?\s*rate|rbs|blood\s*(?:sugar|glucose)|bsl|sugar|glucose)\b\s*[:\-=]?\s*\d/i;
+const VITAL_WORD = /\b(?:bp|b\.p\.?|blood\s*pressure|pulse|pr|heart\s*rate|temp(?:erature)?|sp\s*[o0]\s*2|o2\s*sat|sats?|rr|resp(?:iratory)?\s*rate|rbs|blood\s*(?:sugar|glucose)|bsl|sugar|glucose)\b\s*[:\-=]?\s*\d/i;
 
 // ---- sections -------------------------------------------------------------------------------------
 // The headings the extractor already recognises in a Medikal export.

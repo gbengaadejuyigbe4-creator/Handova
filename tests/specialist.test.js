@@ -82,7 +82,7 @@ describe("buildSnapshot", () => {
 
   it("caps the number of record lines", () => {
     const long = buildSnapshot({ filteredText: Array.from({ length: 200 }, (_, i) => `line ${i}`).join("\n") });
-    expect(long.lines).toHaveLength(60);
+    expect(long.lines).toHaveLength(110); // raised from 60 so the lab lines at the top of the record fit
   });
 });
 

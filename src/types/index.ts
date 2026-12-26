@@ -126,6 +126,47 @@ export interface PatientRecord {
 }
 
 /**
+ * One laboratory result, copied from the record exactly as the lab report printed it.
+ * Handova never judges a result normal or abnormal: printedRange and printedFlag are present
+ * only when the report itself printed them. Pending means not resulted yet.
+ */
+export interface LabResult {
+  id: string;
+  test: string;
+  value: string;
+  unit: string | null;
+  status: "result" | "pending" | "text";
+  printedRange: string | null;
+  printedFlag: string | null;
+  at: { date: string | null; time: string | null };
+}
+
+/** How the lab reader did. Set by the server. labLikeLinesNotRead counts lines that look like results but were not read. */
+export interface LabsCoverage {
+  cards: number;
+  cardsWithoutDate: number;
+  results: number;
+  pending: number;
+  withPrintedRange: number;
+  withoutPrintedRange: number;
+  unpairedLines: number;
+  duplicatesDropped: number;
+  labLikeLinesNotRead: number;
+  truncated: boolean;
+}
+
+/** How much of the record the reader cut before building the summary text. Set by the server. */
+export interface ReadingCoverage {
+  rawChars: number;
+  charsUsed: number;
+  charsCut: number;
+  linesMatched: number;
+  linesKept: number;
+  linesDropped: number;
+  cut: boolean;
+}
+
+/**
  * A single inpatient on the ward during the shift.
  * This maps directly to one "INPATIENT N" block in the final report.
  */

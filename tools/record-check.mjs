@@ -11,7 +11,8 @@
  */
 import { readFile } from "node:fs/promises";
 import pdfParse from "pdf-parse/lib/pdf-parse.js";
-import { buildRecord, findDate, findTime } from "../api/_record.js";
+import { buildRecord, detectDateOrder, findDate, findTime } from "../api/_record.js";
+import { readLabs } from "../api/_labs.js";
 
 /** "BP: 120/80 Dr Ade" becomes "XX: 999/99 Xx Xxx". Nothing readable is left. */
 export function maskShape(line) {
@@ -37,7 +38,7 @@ export function maskLayout(line) {
 
 const DATE_LIKE = /\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?,?\s+\d{4}|\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}|\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
 const TIME_LIKE = /\d{1,2}:\d{2}/;
-const VITAL_LIKE = /\b(?:bp|pulse|temp|spo2|sats?|rr|resp|rbs|blood\s*pressure|heart\s*rate)\b/i;
+const VITAL_LIKE = /\b(?:bp|pulse|temp|sp[o0]2|sats?|rr|resp|rbs|blood\s*pressure|heart\s*rate)\b/i;
 
 // "a, a, a, b" becomes "a  (x3)", "b", so a long table does not fill the screen.
 function compress(list) {
@@ -67,6 +68,11 @@ export function checkText(text, { sample = 12 } = {}) {
   }
   const uniq = (a) => [...new Set(a)].slice(0, sample);
 
+  // Lab results: counts and masked shapes only. No test name, value or date is printed.
+  const evidence = detectDateOrder(text);
+  const labOrder = evidence.order === "unknown" ? "dmy" : evidence.order === "mixed" ? "strict" : evidence.order;
+  const labRead = readLabs(text, { dateOrder: labOrder });
+
   return {
     lines: coverage.lines,
     sectionsFound: coverage.sections,
@@ -81,6 +87,18 @@ export function checkText(text, { sample = 12 } = {}) {
     vitalReadingsRejected: coverage.vitalReadingsRejected,
     zeroPlaceholders: coverage.zeroPlaceholders,
     truncated: coverage.truncated,
+    labs: {
+      read: labRead.labs.length,
+      pending: labRead.coverage.pending,
+      withPrintedRange: labRead.coverage.withPrintedRange,
+      withoutPrintedRange: labRead.coverage.withoutPrintedRange,
+      withoutDate: labRead.labs.filter((l) => !l.at.date).length,
+      cards: labRead.coverage.cards,
+      cardsWithoutDate: labRead.coverage.cardsWithoutDate,
+      unpairedLines: labRead.coverage.unpairedLines,
+      labLikeLinesNotRead: labRead.coverage.labLikeLinesNotRead,
+      shapesOfLabLinesNotRead: uniq(labRead.unreadLabLines.map(maskShape)),
+    },
     shapesOfVitalLinesNotRead: uniq(unreadVital),
     shapesOfDateLinesNotRead: uniq(unreadDate),
     shapesOfTimeLinesNotRead: uniq(unreadTime),

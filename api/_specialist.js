@@ -52,7 +52,7 @@ const COVERAGE_RANK = { not_in_plan: 0, partly_in_plan: 1, unknown: 2, in_plan: 
 const MAX_PERSPECTIVES = 3;
 const MAX_ITEMS = 5;
 const MAX_GAPS = 4;
-const MAX_RECORD_LINES = 60;
+const MAX_RECORD_LINES = 110;
 const MAX_LINE_CHARS = 240;
 
 const clean = (v) => (v == null ? "" : String(v).replace(/\s+/g, " ").trim());

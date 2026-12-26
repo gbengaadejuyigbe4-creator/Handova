@@ -64,6 +64,80 @@ FIXTURES = {
         "12/03/26 09:00 am",
         "Tab Paracetamol 1g stat",
     ],
+    # A lab card layout like the hospital export: a card header with the date and time, then rows of test name,
+    # value with unit, and the lab's printed range, each on its own line. Browser print furniture is included.
+    # All names and numbers are invented.
+    "labs.pdf": [
+        HEADER,
+        "12/17/26, 11:30 AM Medikal HMS",
+        "https://example.invalid/nursing/patient/0/medical-records",
+        "Ass: acute kidney injury, query sepsis",
+        "Plan: IV fluids, monitor urine output",
+        "LabThu, Dec 17, 2026, 11:27 AM",
+        "INVESTIGATIONRESULTREFERENCE RANGE",
+        "Creatinine",
+        "184.9 \u00b5mol/L",
+        "62 - 115",
+        "Sodium (Na+)",
+        "140.2 mmol/L",
+        "135 - 145",
+        "Potassium (K+)",
+        "4.0 mmol/L",
+        "3.5 - 5.1",
+        "Chloride (Cl-)",
+        "9.3 mmol/L",
+        "98 - 107",
+        "eGFR",
+        "33 mL/min/1.73m",
+        ">90",
+        "EUCR",
+        "Pending",
+        "STAFF MEMBER",
+        "ESTHER FAKENURSE",
+        "LabThu, Dec 17, 2026, 11:24 AM",
+        "INVESTIGATIONRESULTREFERENCE RANGE",
+        "LIVER FUNCTION TEST",
+        "Albumin",
+        "27.3 g/L",
+        "35 - 50",
+        "Direct Bilirubin",
+        "2.48 mg/dL",
+        "UP TO 0.3",
+        "NursingThu, Dec 17, 2026, 11:20 AM",
+        "BP: 120/80mmHg",
+        "PR:88bpm",
+        "SP02: 97%",
+        "TEMP: 37.1",
+        "RR: 22cpm",
+    ],
+    # A long record: far more than the reader keeps, with a lab card at the very END (past the cut).
+    "long.pdf": [HEADER, "Ass: pneumonia"]
+    + [f"Plan: continue IV fluids and monitor vitals, review number {n}" for n in range(700)]
+    + [
+        "LabThu, Dec 17, 2026, 11:27 AM",
+        "INVESTIGATIONRESULTREFERENCE RANGE",
+        "Creatinine",
+        "184.9 \u00b5mol/L",
+        "62 - 115",
+    ],
+    # Vital lines with no unit, and no other medical word on the line, which the old keyword filter dropped.
+    # (No "Ass:" line: the diagnosis scan copies the three lines after one, which would hide the filter being tested.)
+    "vitals-bare.pdf": [
+        HEADER,
+        "PR: 88",
+        "RR: 22",
+        "SP02: 97",
+        "RBS: 6.1",
+    ],
+    # A lab card whose header is a numeric date. The browser header on the page shows the month comes first.
+    "labs-numeric.pdf": [
+        HEADER,
+        "12/17/26, 11:30 AM Medikal HMS",
+        "Laboratory 03/04/2026 09:15",
+        "Urea",
+        "5.0 mmol/L",
+        "2.5 - 7.5",
+    ],
     "blank.pdf": [],  # a page with no text at all, like a picture-only export
 }
 
@@ -75,6 +149,9 @@ for name, lines in FIXTURES.items():
     c.setSubject("synthetic test fixture " * 400)
     y = 800
     for line in lines:
+        if y < 40:  # long records continue on a new page
+            c.showPage()
+            y = 800
         c.drawString(40, y, line)
         y -= 16
     c.showPage()
